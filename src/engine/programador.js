@@ -20,6 +20,10 @@ import { logger } from '../utils/logger.js';
 import { store } from '../storage/store.js';
 import { resolverMongo, mascararUri } from '../config/mongo.js';
 import { limpiarClipPublicado } from '../utils/tmpCleaner.js';
+import {
+  planificarSlots, codigoDeterminista, normalizarCodigo, registrarPublicacion, plataformasPendientes,
+  podarCodigos, estaCaducada, nuevoCodigoPublicacion,
+} from './asistente-marketing.js';
 
 export const PLATAFORMAS = ['tiktok', 'instagram', 'facebook'];
 export const ESTADOS = ['queued', 'running', 'published', 'failed', 'cancelled'];
@@ -28,6 +32,7 @@ export const VENTANA_MS = 60 * 60 * 1000;
 
 const MIN = 60 * 1000;
 const HORA = 60 * MIN;
+const DIA = 24 * HORA;
 const MAX_JOBS_MEMORIA = 1000;
 const MAX_HISTORIAL = 500;
 
@@ -58,6 +63,9 @@ export function leerConfigProgramador(env = process.env) {
     backoffBaseMs: num(env.PROG_BACKOFF_BASE_SEG, 120) * 1000,
     backoffMaxMs: num(env.PROG_BACKOFF_MAX_MIN, 60) * MIN,
     timeoutMs: num(env.PROG_TIMEOUT_PUBLICACION_MIN, 10) * MIN,
+    // Asistente de marketing: autoprogramacion de fechas (apagada por defecto) y caducidad de piezas (dias; 0 = sin limite).
+    autoprogramar: /^(1|true|si|sí|on|yes)$/i.test(String(env.PROG_AUTOPROGRAMAR ?? '').trim()),
+    caducidadMs: num(env.PROG_CADUCIDAD_DIAS, 30) * DIA,
   });
 }
 
@@ -82,6 +90,8 @@ export function normalizar(c) {
   r.backoffBaseMs = Math.max(0, r.backoffBaseMs);
   r.backoffMaxMs = Math.max(r.backoffBaseMs, r.backoffMaxMs);
   r.timeoutMs = Math.max(1000, r.timeoutMs);
+  r.autoprogramar = Boolean(r.autoprogramar);
+  r.caducidadMs = Math.max(0, Number(r.caducidadMs) || 0);
   return Object.freeze(r);
 }
 
@@ -109,7 +119,7 @@ function datosVacios() {
 }
 
 function estadoVacio() {
-  return { ejecuciones: [], proximaEjecucionMin: 0, planes: {}, semanas: {}, actualizadoEn: null };
+  return { ejecuciones: [], proximaEjecucionMin: 0, planes: {}, semanas: {}, codigos: {}, actualizadoEn: null };
 }
 
 /** Respaldo local: un solo JSON, escritura atomica (temporal + rename), encadenada para que no se pisen. */
@@ -389,6 +399,14 @@ export function crearProgramador(o = {}) {
       }
     }
     datos.estado.ejecuciones = (datos.estado.ejecuciones || []).filter((t) => t > ahora() - 48 * HORA);
+    // Registro de codigos publicados: se completa con los trabajos ya publicados (por si el estado es anterior a esta version).
+    if (!datos.estado.codigos || typeof datos.estado.codigos !== 'object') datos.estado.codigos = {};
+    for (const job of datos.jobs) {
+      if (job.status !== 'published' || !job.publication_code) continue;
+      for (const [red, r] of Object.entries(job.resultados || {})) {
+        if (r && r.ok) registrarPublicacion(datos.estado.codigos, job.publication_code, red, r.timestamp || job.publicadoEn, { clipId: job.clipId, jobId: job.id });
+      }
+    }
   }
 
   // ---- fechas locales (la jornada se mide en hora local, p. ej. UTC-4) ----
@@ -519,6 +537,12 @@ export function crearProgramador(o = {}) {
         intento: job.attempts,
       };
     }
+    for (const p of pendientes) {
+      if (job.resultados[p] && job.resultados[p].ok && job.publication_code) {
+        registrarPublicacion(datos.estado.codigos, job.publication_code, p, job.resultados[p].timestamp || marcaFin, { clipId: job.clipId, jobId: job.id });
+      }
+    }
+    podarCodigos(datos.estado.codigos);
     const fallidas = job.platforms.filter((p) => !(job.resultados[p] && job.resultados[p].ok));
     job.actualizadoEn = marcaFin;
     if (fallidas.length === 0) {
@@ -573,9 +597,21 @@ export function crearProgramador(o = {}) {
         if (mongoUri && almacen && almacen.tipo === 'json' && ms - ultimoIntentoMongo >= reintentoMongoMs) {
           await reconectarMongo().catch((error) => logger.warn('Programador: reintento de MongoDB fallido', { mensaje: error.message }));
         }
+        await archivarCaducadas(ms);
         const decision = evaluar(ms);
         if (decision.sucio) await guardarEstado();
         if (!decision.ok) return { ejecutado: false, motivo: decision.motivo };
+        // Red de seguridad: si el codigo de esta pieza ya salio en todas sus redes, no se vuelve a publicar ni a poner en cola.
+        const yaSalio = decision.job.publication_code
+          && plataformasPendientes(datos.estado.codigos, decision.job.publication_code, decision.job.platforms).length === 0;
+        if (yaSalio) {
+          const reg = datos.estado.codigos[decision.job.publication_code];
+          decision.job.status = 'cancelled';
+          decision.job.lastError = 'Ya publicado el ' + reg.publicadoEn + ' (codigo ' + decision.job.publication_code + ')';
+          decision.job.actualizadoEn = iso(ms);
+          await guardarJob(decision.job);
+          return { ejecutado: false, motivo: 'ya-publicado', jobId: decision.job.id };
+        }
         return await ejecutar(decision.job, ms);
       } finally {
         ocupado = false;
@@ -603,7 +639,7 @@ export function crearProgramador(o = {}) {
   async function encolar(spec = {}) {
     cargada ||= inicializar();
     await cargada;
-    const plataformas = [...new Set((Array.isArray(spec.platforms) ? spec.platforms : []).map((p) => String(p).toLowerCase()))];
+    let plataformas = [...new Set((Array.isArray(spec.platforms) ? spec.platforms : []).map((p) => String(p).toLowerCase()))];
     if (plataformas.length === 0) throw errorCodigo('SIN_PLATAFORMAS', 'Indica al menos una plataforma: ' + PLATAFORMAS.join(', '));
     const invalida = plataformas.find((p) => !PLATAFORMAS.includes(p));
     if (invalida) throw errorCodigo('PLATAFORMA_INVALIDA', 'Plataforma no soportada: ' + invalida);
@@ -612,17 +648,55 @@ export function crearProgramador(o = {}) {
       programadoMs = Date.parse(spec.scheduledAt);
       if (!Number.isFinite(programadoMs)) throw errorCodigo('FECHA_INVALIDA', 'scheduledAt debe ser una fecha ISO valida');
     }
+    // --- Asistente de marketing: codigo de publicacion unico, registro de publicados y caducidad ---
+    const clipStore = spec.clipId ? store.buscar(spec.clipId) : null;
+    const codigoPedido = normalizarCodigo(spec.publication_code ?? spec.publicationCode);
+    if ((spec.publication_code ?? spec.publicationCode) !== undefined && !codigoPedido) {
+      throw errorCodigo('CODIGO_INVALIDO', 'publication_code debe tener 4-64 caracteres: letras, numeros, guion o guion bajo');
+    }
+    const codigo = codigoPedido
+      || (spec.clipId && spec.variante ? codigoDeterminista(spec.clipId, spec.variante) : null)   // misma pieza + misma variante = mismo codigo
+      || normalizarCodigo(clipStore && clipStore.publication_code)
+      || (spec.clipId ? codigoDeterminista(spec.clipId, spec.variante) : nuevoCodigoPublicacion());
+    const pendientesRed = plataformasPendientes(datos.estado.codigos, codigo, plataformas);
+    if (pendientesRed.length === 0) {
+      const reg = datos.estado.codigos[codigo];
+      throw Object.assign(
+        errorCodigo('YA_PUBLICADO', 'La pieza ' + codigo + ' ya se publico el ' + reg.publicadoEn + ' en ' + Object.keys(reg.plataformas).join(', ') + ': no se vuelve a programar'),
+        { publication_code: codigo, publicadoEn: reg.publicadoEn, plataformas: { ...reg.plataformas } }
+      );
+    }
+    plataformas = pendientesRed; // una variante ya publicada en otra red solo sale en las redes que le faltan
+    const piezaCreadaMs = Date.parse(spec.piezaCreadaEn || (clipStore && clipStore.creadoEn)) || ahora();
+    if (!spec.ignorarCaducidad && estaCaducada(piezaCreadaMs, ahora(), cfg.caducidadMs)) {
+      throw errorCodigo('PIEZA_CADUCADA', 'La pieza ' + (spec.clipId || codigo) + ' tiene mas de ' + Math.round(cfg.caducidadMs / DIA) + ' dias: se excluye para no reciclar contenido viejo');
+    }
+    if (spec.publication_code !== undefined || spec.publicationCode !== undefined) {
+      const ya = datos.jobs.find((j) => j.publication_code === codigo && (j.status === 'queued' || j.status === 'running') && j.platforms.some((p) => plataformas.includes(p)));
+      if (ya) throw errorCodigo('DUPLICADO', 'El codigo ' + codigo + ' ya esta en la cola (' + ya.id + ')');
+    }
+    // Un clip ya publicado puede haber perdido su mp4 (limpieza): por eso el codigo se revisa ANTES de exigir que este listo.
     const clip = resolverClip(spec);
     // `porRed: true` (copy distinto por red, un trabajo por red): solo choca si comparte alguna plataforma. Sin la marca, igual que siempre.
     const choca = (j) => !spec.porRed || j.platforms.some((p) => plataformas.includes(p));
-    if (spec.clipId && datos.jobs.some((j) => j.clipId === spec.clipId && (j.status === 'queued' || j.status === 'running') && choca(j))) {
+    // Mismo clip + mismo codigo = la misma pieza; una variante con codigo propio (otro estilo/formato) puede esperar en la cola a la vez.
+    if (spec.clipId && datos.jobs.some((j) => j.clipId === spec.clipId && (j.status === 'queued' || j.status === 'running') && choca(j) && (!j.publication_code || j.publication_code === codigo))) {
       throw errorCodigo('DUPLICADO', 'El clip ' + spec.clipId + ' ya esta en la cola');
     }
+    // Autoprogramacion: sin scheduledAt y con la opcion activa, la pieza recibe el siguiente turno libre (una por turno).
+    const fechaManual = spec.scheduledAt !== undefined;
+    const auto = !fechaManual && (spec.autoprogramar ?? cfg.autoprogramar);
+    if (auto) programadoMs = siguientesTurnos(1)[0];
     const marca = iso(ahora());
     const job = {
       id: nuevoId(),
       clipId: spec.clipId || null,
       ...clip,
+      publication_code: codigo,
+      variante: spec.variante ? String(spec.variante).slice(0, 60) : null,
+      piezaCreadaEn: iso(piezaCreadaMs),
+      fechaManual,
+      autoFecha: Boolean(auto),
       scheduledAt: iso(programadoMs),
       platforms: plataformas,
       status: 'queued',
@@ -642,8 +716,88 @@ export function crearProgramador(o = {}) {
       datos.jobs.splice(k, 1);
     }
     await guardarJob(job);
+    if (clipStore && !clipStore.publication_code) { try { store.actualizar(clipStore.id, { publication_code: codigo }); } catch { /* informativo */ } }
     return copia(job);
   }
+
+  /** Turnos libres (ms) para `cantidad` piezas, segun la cadencia configurada y lo que ya esta en cola. */
+  function siguientesTurnos(cantidad, { excluir = [] } = {}) {
+    const ms = ahora();
+    const ocupados = datos.jobs
+      .filter((j) => j.status === 'queued' && !excluir.includes(j.id))
+      .map((j) => Date.parse(j.scheduledAt))
+      .filter(Number.isFinite);
+    return planificarSlots({ ahora: ms, cantidad, ocupados, ejecuciones: datos.estado.ejecuciones || [], cfg, azar });
+  }
+
+  /**
+   * Encola una tanda (lote de fotos o varios clips): cada pieza recibe su propio turno, espaciado, y ninguna sale de golpe.
+   * Las piezas ya publicadas, caducadas o repetidas se omiten y se informan; el resto sigue.
+   * @returns {{ programados: object[], omitidos: Array<{indice:number, codigo:string, mensaje:string, publication_code?:string, publicadoEn?:string}> }}
+   */
+  async function encolarLote(specs = [], opciones = {}) {
+    cargada ||= inicializar();
+    await cargada;
+    const programados = [];
+    const omitidos = [];
+    for (const [indice, spec] of (Array.isArray(specs) ? specs : []).entries()) {
+      try {
+        programados.push(await encolar({ ...spec, autoprogramar: spec.scheduledAt === undefined ? (opciones.autoprogramar ?? true) : undefined }));
+      } catch (error) {
+        omitidos.push({ indice, codigo: error.codigo || 'ERROR', mensaje: error.message, publication_code: error.publication_code, publicadoEn: error.publicadoEn });
+      }
+    }
+    return { programados, omitidos };
+  }
+
+  /**
+   * Reparte en turnos futuros los trabajos en cola SIN fecha manual que se quedaron "para ya" (o con un turno vencido porque
+   * el programador estaba apagado). Se llama al encender el programador; no toca trabajos con fecha elegida por el usuario.
+   * @returns {Promise<{ reprogramados: number }>}
+   */
+  async function autoprogramar() {
+    cargada ||= inicializar();
+    await cargada;
+    const ms = ahora();
+    const adoptables = datos.jobs
+      .filter((j) => j.status === 'queued' && j.attempts === 0 && !j.fechaManual && Date.parse(j.scheduledAt) <= (j.autoFecha ? ms - cfg.gapMaxMs : ms))
+      .sort((a, b) => Date.parse(a.creadoEn) - Date.parse(b.creadoEn));
+    if (adoptables.length === 0) return { reprogramados: 0 };
+    const turnos = siguientesTurnos(adoptables.length, { excluir: adoptables.map((j) => j.id) });
+    for (const [i, job] of adoptables.entries()) {
+      job.scheduledAt = iso(turnos[i]);
+      job.autoFecha = true;
+      job.actualizadoEn = iso(ms);
+      await guardarJob(job);
+    }
+    return { reprogramados: adoptables.length };
+  }
+
+  /** Archiva (cancela con marca `archivado`) los trabajos en cola cuya pieza supera la caducidad. @returns {Promise<number>} */
+  async function archivarCaducadas(ms = ahora()) {
+    if (!(cfg.caducidadMs > 0)) return 0;
+    let n = 0;
+    for (const job of datos.jobs) {
+      if (job.status !== 'queued' || job.attempts > 0) continue;
+      const creada = Date.parse(job.piezaCreadaEn || job.creadoEn);
+      if (!estaCaducada(creada, ms, cfg.caducidadMs)) continue;
+      job.status = 'cancelled';
+      job.archivado = true;
+      job.motivoArchivo = 'caducada';
+      job.archivadoEn = iso(ms);
+      job.lastError = 'Pieza caducada: supera ' + Math.round(cfg.caducidadMs / DIA) + ' dias';
+      job.actualizadoEn = iso(ms);
+      await guardarJob(job);
+      n++;
+    }
+    return n;
+  }
+
+  /** Registro de un codigo de publicacion (hora exacta por red) o null si nunca se publico. */
+  const consultarCodigo = (codigo) => {
+    const reg = datos.estado.codigos[normalizarCodigo(codigo)];
+    return reg ? copia(reg) : null;
+  };
 
   async function cancelar(id) {
     cargada ||= inicializar();
@@ -665,6 +819,10 @@ export function crearProgramador(o = {}) {
     const job = datos.jobs.find((j) => j.id === id);
     if (!job) throw errorCodigo('NO_ENCONTRADO', 'No existe el trabajo ' + id);
     if (job.status !== 'failed' && job.status !== 'cancelled') throw errorCodigo('NO_REINTENTABLE', 'Solo se reintenta un trabajo fallido o cancelado');
+    if (job.archivado) throw errorCodigo('NO_REINTENTABLE', 'La pieza esta archivada por caducidad; no se recicla');
+    if (job.publication_code && plataformasPendientes(datos.estado.codigos, job.publication_code, job.platforms).length === 0) {
+      throw errorCodigo('NO_REINTENTABLE', 'La pieza ' + job.publication_code + ' ya figura como publicada');
+    }
     job.status = 'queued';
     job.attempts = 0;
     job.scheduledAt = iso(ahora());
@@ -702,6 +860,9 @@ export function crearProgramador(o = {}) {
       hoy: plan ? { ...plan, ejecutados: ejecucionesDelDia(ms) } : null,
       proximaEjecucionMin: datos.estado.proximaEjecucionMin ? iso(datos.estado.proximaEjecucionMin) : null,
       enCola: datos.jobs.filter((j) => j.status === 'queued').length,
+      autoprogramar: cfg.autoprogramar,
+      caducidadDias: cfg.caducidadMs > 0 ? Math.round(cfg.caducidadMs / DIA) : null,
+      codigosPublicados: Object.keys(datos.estado.codigos || {}).length,
     };
   }
 
@@ -715,6 +876,9 @@ export function crearProgramador(o = {}) {
       detenido = true;     // sin almacen no hay ciclo: no se deja el estado "activo" colgado
       cargada = null;
       throw error;
+    }
+    if (cfg.autoprogramar) {
+      await autoprogramar().catch((error) => logger.warn('Programador: no se pudo autoprogramar al encender', { mensaje: error.message }));
     }
     temporizador = setInterval(() => {
       tick().catch((error) => logger.error('Error en el ciclo del programador', error));
@@ -773,7 +937,7 @@ export function crearProgramador(o = {}) {
     };
   }
 
-  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
+  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
 }
 
 export const programador = crearProgramador();

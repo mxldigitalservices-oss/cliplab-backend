@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
+import { nuevoCodigoPublicacion } from '../engine/asistente-marketing.js';
 
 const PLATAFORMAS = ['tiktok', 'instagram', 'facebook'];
 const LIMITE = 500;
@@ -127,6 +128,7 @@ function encolar(url, extra = {}) {
   const marca = ahora();
   const clip = {
     id: nuevoId('clip'),
+    publication_code: nuevoCodigoPublicacion(),
     jobId: null,
     titulo: url,
     fuente: url,
@@ -163,6 +165,7 @@ function crearHijo(jobId, campos = {}) {
     ...(padre || {}),
     ...campos,
     id: nuevoId('clip'),
+    publication_code: nuevoCodigoPublicacion(),   // cada clip hijo / variante es una pieza nueva con su propio codigo
     jobId,
     url: null,
     estado: 'procesando',
