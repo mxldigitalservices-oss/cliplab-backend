@@ -267,6 +267,7 @@ export function crearProgramador(o = {}) {
   const cfg = normalizar({ ...leerConfigProgramador(), ...(o.config || {}) });
   const ahora = o.ahora || Date.now;
   const azar = o.azar || Math.random;
+  let gancho = o.alTerminar || null;   // aviso opcional tras cada envio (lo usa el autodiagnostico)
   const rutaJson = o.rutaJson || path.join(config.dataDir, 'programador.json');
   // MONGODB_URI, MONGO_URL (Railway), MONGO_PUBLIC_URL o MONGOHOST/MONGOUSER/MONGOPASSWORD: ver config/mongo.js
   const mongoCfg = o.mongoUri !== undefined
@@ -564,6 +565,7 @@ export function crearProgramador(o = {}) {
       id: 'hist_' + crypto.randomBytes(4).toString('hex'),
       jobId: job.id,
       clipId: job.clipId,
+      publication_code: job.publication_code || null,
       intento: job.attempts,
       inicio: iso(inicio),
       fin: marcaFin,
@@ -580,6 +582,10 @@ export function crearProgramador(o = {}) {
     // Publicado en TODAS sus redes: el mp4 renderizado ya no hace falta (si ningun otro trabajo pendiente lo usa).
     if (job.status === 'published' && job.rutaVideo && !datos.jobs.some((j) => j.id !== job.id && j.rutaVideo === job.rutaVideo && (j.status === 'queued' || j.status === 'running'))) {
       await (o.limpiar || limpiarClipPublicado)({ rutaVideo: job.rutaVideo }).catch(() => {});
+    }
+    // Gancho opcional (autodiagnostico): se avisa sin esperar y un fallo del gancho nunca afecta a la publicacion.
+    if (typeof gancho === 'function') {
+      Promise.resolve().then(() => gancho({ jobId: job.id, status: job.status })).catch((error) => logger.warn('Programador: fallo el gancho alTerminar', { mensaje: error.message }));
     }
     return { ejecutado: true, jobId: job.id, status: job.status, resultados: copia(job.resultados) };
   }
@@ -799,6 +805,100 @@ export function crearProgramador(o = {}) {
     return reg ? copia(reg) : null;
   };
 
+  /**
+   * Guarda el autodiagnostico de UNA red de un trabajo (ultimo diagnostico + hasta 10 anteriores). `diag` ya trae su fecha/hora.
+   * @returns {Promise<object|null>} el diagnostico guardado, o null si el trabajo ya no existe
+   */
+  async function registrarDiagnostico(jobId, red, diag) {
+    cargada ||= inicializar();
+    await cargada;
+    const job = datos.jobs.find((j) => j.id === jobId);
+    if (!job || !red || !diag || typeof diag !== 'object') return null;
+    const previo = job.diagnostico && job.diagnostico[red];
+    const guardado = { ...diag, red, verificadoEn: diag.verificadoEn || iso(ahora()), verificaciones: ((previo && previo.verificaciones) || 0) + 1 };
+    job.diagnostico = { ...(job.diagnostico || {}), [red]: guardado };
+    job.diagnosticoHistorial = [...(job.diagnosticoHistorial || []), ...(previo ? [{ red, estado: previo.estado, verificadoEn: previo.verificadoEn, intento: previo.intento ?? null }] : [])].slice(-10);
+    await guardarJob(job);
+    return copia(guardado);
+  }
+
+  /**
+   * Deja constancia de un envio hecho FUERA de la cola (boton \"Publicar ahora\"): crea un trabajo ya cerrado, con su hora exacta por
+   * red, y registra el codigo en el libro de publicados. No programa ni reenvia nada: solo anota lo que ya ocurrio.
+   * @param {{clipId?:string, publication_code?:string, descripcion?:string, etiquetas?:string[], rutaVideo?:string, plataformas:string[], resultados:object, inicio?:string, fin?:string}} spec
+   */
+  async function registrarEnvioDirecto(spec = {}) {
+    cargada ||= inicializar();
+    await cargada;
+    const plataformas = [...new Set((Array.isArray(spec.plataformas) ? spec.plataformas : []).map((p) => String(p).toLowerCase()).filter((p) => PLATAFORMAS.includes(p)))];
+    if (plataformas.length === 0) return null;
+    const fin = Number.isFinite(Date.parse(spec.fin)) ? Date.parse(spec.fin) : ahora();
+    const marca = iso(fin);
+    const codigo = normalizarCodigo(spec.publication_code)
+      || normalizarCodigo(spec.clipId && store.buscar(spec.clipId) && store.buscar(spec.clipId).publication_code)
+      || (spec.clipId ? codigoDeterminista(spec.clipId, '') : nuevoCodigoPublicacion());
+    const resultados = {};
+    for (const p of plataformas) {
+      const r = spec.resultados && spec.resultados[p];
+      resultados[p] = { ...(r || { ok: false, error: 'Sin resultado para ' + p, detalle: '', transitorio: false }), timestamp: (r && r.timestamp) || marca, intento: 1 };
+    }
+    const fallidas = plataformas.filter((p) => !resultados[p].ok);
+    const job = {
+      id: nuevoId(),
+      clipId: spec.clipId || null,
+      rutaVideo: spec.rutaVideo || null,
+      descripcion: spec.descripcion || '',
+      etiquetas: Array.isArray(spec.etiquetas) ? spec.etiquetas : [],
+      publication_code: codigo,
+      variante: null,
+      piezaCreadaEn: marca,
+      fechaManual: true,
+      autoFecha: false,
+      origen: 'directo',
+      scheduledAt: Number.isFinite(Date.parse(spec.inicio)) ? iso(Date.parse(spec.inicio)) : marca,
+      platforms: plataformas,
+      status: fallidas.length === 0 ? 'published' : 'failed',
+      attempts: 1,
+      lastError: fallidas.length ? fallidas.map((p) => p + ': ' + (resultados[p].error || 'error')).join('; ') : null,
+      resultados,
+      creadoEn: marca,
+      actualizadoEn: marca,
+      publicadoEn: fallidas.length === 0 ? marca : null,
+    };
+    for (const p of plataformas) {
+      if (resultados[p].ok && !resultados[p].simulado) registrarPublicacion(datos.estado.codigos, codigo, p, resultados[p].timestamp, { clipId: job.clipId, jobId: job.id });
+    }
+    podarCodigos(datos.estado.codigos);
+    datos.jobs.unshift(job);
+    while (datos.jobs.length > MAX_JOBS_MEMORIA) {
+      const k = datos.jobs.map((j) => j.status).findLastIndex((st) => st === 'published' || st === 'failed' || st === 'cancelled');
+      if (k < 0) break;
+      datos.jobs.splice(k, 1);
+    }
+    const entrada = {
+      id: 'hist_' + crypto.randomBytes(4).toString('hex'),
+      jobId: job.id,
+      clipId: job.clipId,
+      publication_code: codigo,
+      origen: 'directo',
+      intento: 1,
+      inicio: job.scheduledAt,
+      fin: marca,
+      plataformas,
+      resultados: copia(resultados),
+      estadoFinal: job.status,
+    };
+    datos.historial.unshift(entrada);
+    datos.historial.length = Math.min(datos.historial.length, MAX_HISTORIAL);
+    await guardarJob(job);
+    await persistir('agregarHistorial', entrada);
+    await guardarEstado();
+    if (typeof gancho === 'function') {
+      Promise.resolve().then(() => gancho({ jobId: job.id, status: job.status })).catch((error) => logger.warn('Programador: fallo el gancho alTerminar', { mensaje: error.message }));
+    }
+    return copia(job);
+  }
+
   async function cancelar(id) {
     cargada ||= inicializar();
     await cargada;
@@ -937,7 +1037,7 @@ export function crearProgramador(o = {}) {
     };
   }
 
-  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
+  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, registrarDiagnostico, registrarEnvioDirecto, alTerminar: (fn) => { gancho = typeof fn === 'function' ? fn : null; }, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
 }
 
 export const programador = crearProgramador();

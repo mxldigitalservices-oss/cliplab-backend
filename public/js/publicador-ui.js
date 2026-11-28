@@ -7,7 +7,9 @@
 import { leerLlave } from "./api.js";
 import {
   REDES, viaDeRed, agruparCola, cuandoSale, resumenRitmo, validarEnvio, resumenEnvio, fechaLegible, enRelativo, formatoTamano, nombreRed,
+  etiquetaDia, fechaHoraBitacora, resumenCalendario, resumenBitacora, enlaceSeguro,
 } from "./publicador-estado.js";
+import { etiquetaDiagnostico, etiquetaEnvio, etiquetaOrigen, etiquetaTurno, codigoCorto } from "./views.js";
 
 const CSS = `
 .pub{font-family:system-ui,sans-serif;color:#e8e8ee;background:#16161d;border:1px solid #2b2b38;border-radius:14px;padding:18px;max-width:980px}
@@ -57,6 +59,16 @@ const CSS = `
 .pub td small{display:block;color:#8a8aa0;font-size:11px}
 .pub-cuando.prog{color:#b3e5fc}.pub-cuando.espera{color:#ffe9a6}.pub-cuando.mal{color:#ff8a80}.pub-cuando.ok{color:#81c784}.pub-cuando.ahora{color:#b9f6ca;font-weight:700}
 .pub-vacio{color:#a9a9bd;padding:12px 0}
+.pub-subt{font-size:12.5px;color:#a9a9bd;margin:-4px 0 10px}
+.pub-dia{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9fa0ff;margin:12px 0 4px}
+.pub-cod{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#b3e5fc;background:#1f1f2b;border-radius:6px;padding:2px 6px;white-space:nowrap}
+.pub-hora{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pub-chip.neutro{background:#33334a;color:#cfd0ff}
+.pub-filtro{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
+.pub-filtro .pub-segbtn{padding:5px 10px;font-size:12px}
+.pub-diag{font-size:12px;color:#c9c9d8;margin-top:3px;line-height:1.4}
+.pub-diag a{color:#8ab4ff}
+.pub-scroll{overflow-x:auto}
 .pub-sec{margin-top:6px}.pub-sec summary{cursor:pointer;font-size:13px;color:#a9a9bd;margin:6px 0}
 `;
 
@@ -136,6 +148,8 @@ export function montarPublicador(raiz, opciones = {}) {
   let estado = { activo: false, ejecutando: false, cola: [], cookiesRedes: {} };
   let conexiones = null;
   let errorConexiones = null;
+  let constancia = { calendario: null, bitacora: null };
+  let filtroRed = "";
   let modo = "cola";
   let ocupado = false;
   let temporizador = null;
@@ -165,6 +179,12 @@ export function montarPublicador(raiz, opciones = {}) {
   const btnConfirmar = el("button", { type: "button", class: "pub-btn sec gr", text: "Confirmar", onclick: enviar });
   const msg = el("div", { class: "pub-msg", role: "status" });
   const colaWrap = el("div");
+  const calResumen = el("div", { class: "pub-subt" });
+  const calWrap = el("div", { class: "pub-scroll" });
+  const bitResumen = el("div", { class: "pub-subt" });
+  const bitFiltro = el("div", { class: "pub-filtro", role: "group", "aria-label": "Filtrar bitácora por red" });
+  const btnDiag = el("button", { type: "button", class: "pub-btn peq", text: "Verificar ahora", title: "Pregunta a Instagram y Facebook (API oficial, solo lectura) si lo enviado quedó publicado", onclick: () => diagnosticarAhora() });
+  const bitWrap = el("div", { class: "pub-scroll" });
 
   raiz.replaceChildren(el("section", { class: "pub" },
     el("div", { class: "pub-cab" }, el("h2", { text: "Programar y Publicar" }), btnVerificar),
@@ -184,7 +204,11 @@ export function montarPublicador(raiz, opciones = {}) {
       resumen, avisos,
       el("div", { class: "pub-fila" }, btnConfirmar),
       msg),
-    el("div", { class: "pub-caja" }, el("h3", { text: "Cola de publicación" }), colaWrap)));
+    el("div", { class: "pub-caja" }, el("h3", { text: "Cola de publicación" }), colaWrap),
+    el("div", { class: "pub-caja", "data-seccion": "calendario" }, el("h3", { text: "Calendario automático" }), calResumen, calWrap),
+    el("div", { class: "pub-caja", "data-seccion": "bitacora" },
+      el("div", { class: "pub-cab", style: "margin-bottom:6px" }, el("h3", { text: "Bitácora de publicaciones", style: "margin:0" }), btnDiag),
+      bitResumen, bitFiltro, bitWrap)));
 
   // ---- helpers ----
   function clipId() { return String((obtenerClipId ? obtenerClipId() : campoClip.value) ?? "").trim(); }
@@ -274,6 +298,76 @@ export function montarPublicador(raiz, opciones = {}) {
     colaWrap.replaceChildren(...partes);
   }
 
+  function chipNivel(nivel, texto, title) {
+    return el("span", { class: `pub-chip ${nivel || "neutro"}`, text: texto, ...(title ? { title } : {}) });
+  }
+
+  function pintarCalendario() {
+    const cal = constancia.calendario;
+    const zona = cal && cal.zona ? ` · hora ${cal.zona}` : "";
+    calResumen.textContent = resumenCalendario(cal) + zona + (cal && cal.autoprogramar ? " · autoprogramación ACTIVA" : "");
+    if (!cal || !cal.total) {
+      calWrap.replaceChildren(el("div", { class: "pub-vacio", text: "No hay turnos asignados. Cada pieza que pongas en cola recibe su turno (fecha y hora) según el ritmo del programador; con PROG_AUTOPROGRAMAR=on se reparten solas." }));
+      return;
+    }
+    const partes = [];
+    for (const dia of cal.porDia) {
+      partes.push(el("div", { class: "pub-dia", text: etiquetaDia(dia.fecha) + ` · ${dia.turnos.length} ${dia.turnos.length === 1 ? "turno" : "turnos"}` }));
+      partes.push(el("table", {},
+        el("thead", {}, el("tr", {}, ["Turno", "Hora", "Clip", "Redes", "Código", "Estado"].map((t) => el("th", { text: t })))),
+        el("tbody", {}, dia.turnos.map((t) => el("tr", { "data-turno": t.turno },
+          el("td", { text: "#" + t.turno }),
+          el("td", { class: "pub-hora", text: t.hora || "—" }),
+          el("td", {}, tituloDe(t.clipId), el("small", { text: t.resumen || t.clipId || "" })),
+          el("td", {}, t.redes.map((r) => el("span", { class: "pub-chip", text: nombreRed(r) }))),
+          el("td", {}, t.publication_code ? el("span", { class: "pub-cod", title: t.publication_code, text: codigoCorto(t.publication_code) }) : "—"),
+          el("td", {}, el("span", { class: `pub-cuando ${t.estado === "vencido" ? "espera" : t.estado === "publicando" ? "ahora" : t.estado === "reintento" ? "espera" : "prog"}`, text: etiquetaTurno(t.estado) }),
+            el("small", { text: etiquetaOrigen(t.origen) + (Number.isFinite(t.enMinutos) && t.estado === "programado" ? " · " + enRelativo(Date.parse(t.scheduledAt)) : "") + (t.error ? " · " + String(t.error).slice(0, 80) : "") })))))));
+    }
+    calWrap.replaceChildren(...partes);
+  }
+
+  function pintarFiltroBitacora() {
+    const opciones = [["", "Todas"], ...REDES.filter((r) => r.id !== "tiktok").map((r) => [r.id, r.nombre])];
+    bitFiltro.replaceChildren(...opciones.map(([id, nombre]) => el("button", {
+      type: "button", class: "pub-segbtn", "aria-pressed": String(filtroRed === id), "data-filtro": id || "todas", text: nombre,
+      onclick: () => { filtroRed = id; pintarBitacora(); },
+    })));
+  }
+
+  function pintarBitacora() {
+    const bit = constancia.bitacora;
+    bitResumen.textContent = resumenBitacora(bit) + (bit && bit.zona ? ` · hora ${bit.zona}` : "");
+    pintarFiltroBitacora();
+    const filas = (bit && Array.isArray(bit.filas) ? bit.filas : []).filter((f) => !filtroRed || f.red === filtroRed);
+    if (!filas.length) {
+      bitWrap.replaceChildren(el("div", { class: "pub-vacio", text: bit && bit.total ? "No hay envíos de esa red." : "Todavía no hay envíos. Cada publicación (programada o con “Publicar ahora”) deja aquí su fecha, hora exacta, código y diagnóstico." }));
+      return;
+    }
+    const MAX = 40;
+    const fila = (f) => {
+      const env = etiquetaEnvio(f.estado);
+      const d = f.diagnostico;
+      const dg = d ? etiquetaDiagnostico(d.estado) : (f.estado === "publicado" ? etiquetaDiagnostico("") : null);
+      const link = enlaceSeguro(f.permalink);
+      return el("tr", { "data-envio": f.id },
+        el("td", { class: "pub-hora", text: fechaHoraBitacora(f) }, f.origen === "directo" ? el("small", { text: "Publicar ahora" }) : null),
+        el("td", {}, el("span", { class: "pub-chip", text: f.etiqueta })),
+        el("td", {}, f.publication_code ? el("span", { class: "pub-cod", title: f.publication_code, text: codigoCorto(f.publication_code) }) : "—", el("small", { text: f.clipId ? tituloDe(f.clipId) : "" })),
+        el("td", {}, chipNivel(env.nivel, env.texto), el("small", { text: `Intento ${f.intento ?? 1}${f.via ? " · vía " + f.via : ""}` })),
+        el("td", {},
+          dg ? chipNivel(d ? d.nivel : dg.nivel, dg.texto) : el("span", { class: "pub-sub", text: "—" }),
+          d && d.resumen ? el("div", { class: "pub-diag", text: d.resumen }) : (!d && f.error ? el("div", { class: "pub-diag", text: f.error }) : null),
+          d && d.verificadoEn ? el("small", { text: "Verificado " + fechaLegible(d.verificadoEn) + " (" + enRelativo(d.verificadoEn) + ")" }) : null,
+          link ? el("div", { class: "pub-diag" }, el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "Ver publicación" })) : null));
+    };
+    bitWrap.replaceChildren(
+      el("table", {},
+        el("thead", {}, el("tr", {}, ["Fecha y hora exacta", "Red", "Código", "Envío", "Diagnóstico"].map((t) => el("th", { text: t })))),
+        el("tbody", {}, filas.slice(0, MAX).map(fila))),
+      filas.length > MAX ? el("div", { class: "pub-sub", text: `Mostrando los ${MAX} más recientes de ${filas.length}.` }) : null);
+  }
+
   function pintar() {
     const on = !!estado.activo;
     badge.className = `pub-badge ${on ? "on" : "off"}`;
@@ -291,6 +385,8 @@ export function montarPublicador(raiz, opciones = {}) {
     if (estado.ultimoError) extra.push(el("span", { text: `Último error: ${typeof estado.ultimoError === "string" ? estado.ultimoError : (estado.ultimoError.mensaje ?? estado.ultimoError.message ?? "ver logs")}` }));
     info.replaceChildren(...ritmo, ...extra);
     pintarCola();
+    pintarCalendario();
+    pintarBitacora();
     refrescarBotones();
   }
 
@@ -314,9 +410,18 @@ export function montarPublicador(raiz, opciones = {}) {
     btnVerificar.textContent = "Verificar conexiones";
   }
 
+  // Calendario + bitacora salen del mismo estado del programador: un solo sondeo los mantiene sincronizados con la cola.
+  async function cargarConstancia() {
+    try {
+      const r = await api(base, "/api/programador/constancia?limite=100");
+      constancia = { calendario: r.calendario || null, bitacora: r.bitacora || null };
+    } catch { /* se conserva lo ultimo conocido: un fallo de red no borra la bitacora */ }
+  }
+
   async function actualizar() {
     try {
-      estado = await api(base, "/api/programador/cola");
+      const [nuevo] = await Promise.all([api(base, "/api/programador/cola"), cargarConstancia()]);
+      estado = nuevo;
       pintar();
     } catch (e) { mostrar(`No se pudo leer el estado: ${e.message}`, "err"); }
     refrescarBotones();   // el clip elegido fuera del módulo (select del panel) también habilita/deshabilita los botones
@@ -365,6 +470,23 @@ export function montarPublicador(raiz, opciones = {}) {
         mostrar("Programado.\n" + lineas.join("\n"), "ok");
       }
     });
+  }
+
+  async function diagnosticarAhora() {
+    btnDiag.disabled = true;
+    btnDiag.textContent = "Verificando…";
+    try {
+      const r = await api(base, "/api/programador/diagnosticar", { method: "POST", body: {} });
+      constancia = { calendario: r.calendario || constancia.calendario, bitacora: r.bitacora || constancia.bitacora };
+      pintarCalendario();
+      pintarBitacora();
+      mostrar(r.diagnosticados ? `Verificadas ${r.diagnosticados} publicación(es) en las redes.` : "No había publicaciones por verificar.", "ok");
+    } catch (e) {
+      mostrar(e.message, "err");
+    } finally {
+      btnDiag.disabled = false;
+      btnDiag.textContent = "Verificar ahora";
+    }
   }
 
   function cancelar(id) {

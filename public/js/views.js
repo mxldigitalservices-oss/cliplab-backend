@@ -31,6 +31,54 @@ const ETIQUETAS_NIVEL = {
   info: { texto: 'Info', clase: 'info' },
 };
 
+// ---- Constancia de publicaciones (calendario + bitacora + autodiagnostico) ----
+// Cada estado de diagnostico tiene un texto claro y un nivel de color: ok (verde) | aviso (amarillo) | mal (rojo).
+export const ETIQUETAS_DIAGNOSTICO = {
+  confirmado: { texto: 'Confirmado en la red', nivel: 'ok', cumplio: true },
+  confirmado_reenvio: { texto: 'Confirmado (reenvío)', nivel: 'ok', cumplio: true },
+  confirmado_respaldo: { texto: 'Entró el respaldo', nivel: 'aviso', cumplio: true },
+  procesando: { texto: 'Procesando', nivel: 'aviso', cumplio: null },
+  sin_verificar: { texto: 'Sin verificar', nivel: 'aviso', cumplio: null },
+  no_encontrado: { texto: 'No aparece en la red', nivel: 'mal', cumplio: false },
+  reintento: { texto: 'Se reintenta', nivel: 'aviso', cumplio: null },
+  fallo: { texto: 'Falló', nivel: 'mal', cumplio: false },
+};
+
+/** Etiqueta del autodiagnostico guardado; sin diagnostico = aun no se verifico. */
+export function etiquetaDiagnostico(estado) {
+  return ETIQUETAS_DIAGNOSTICO[estado] || { texto: 'Aún sin verificar', nivel: 'neutro', cumplio: null };
+}
+
+const ETIQUETAS_ENVIO = {
+  publicado: { texto: 'Publicado', nivel: 'ok' },
+  fallido: { texto: 'Falló', nivel: 'mal' },
+  reintentando: { texto: 'Reintentando', nivel: 'aviso' },
+};
+export function etiquetaEnvio(estado) {
+  return ETIQUETAS_ENVIO[estado] || { texto: estado || '—', nivel: 'neutro' };
+}
+
+const ETIQUETAS_ORIGEN = {
+  auto: 'Automático',
+  manual: 'Fecha elegida',
+  cola: 'Por ritmo',
+  directo: 'Publicar ahora',
+};
+export function etiquetaOrigen(origen) {
+  return ETIQUETAS_ORIGEN[origen] || '—';
+}
+
+const ETIQUETAS_TURNO = { programado: 'Programado', vencido: 'Esperando turno', reintento: 'Reintento', publicando: 'Publicando…' };
+export function etiquetaTurno(estado) {
+  return ETIQUETAS_TURNO[estado] || estado || '—';
+}
+
+/** Codigo de publicacion legible en una celda (el completo va en el title). */
+export function codigoCorto(codigo) {
+  const c = String(codigo ?? '');
+  return c.length > 18 ? c.slice(0, 17) + '…' : c;
+}
+
 export function esc(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;',
@@ -133,7 +181,8 @@ export function renderClips(clips, mensajeVacio) {
       '<div class="card-cab"><h3>' + esc(clip.titulo) + '</h3>' + badge(etiqueta) + '</div>' +
       '<div class="meta"><span>Duracion: ' + esc(formatoDuracion(clip.duracion)) + '</span>' +
         '<span>Creado: ' + esc(formatoFecha(clip.creadoEn)) + '</span>' +
-        (plataformas ? '<span>Publicado en: ' + esc(plataformas) + '</span>' : '') + '</div>' +
+        (plataformas ? '<span>Publicado en: ' + esc(plataformas) + '</span>' : '') +
+        (clip.publication_code ? '<span title="Código de publicación único de esta pieza">Código: ' + esc(clip.publication_code) + '</span>' : '') + '</div>' +
       (clip.estado === 'procesando'
         ? barraProgreso(clip.progreso) + '<div class="meta"><span>' + esc(clip.etapa || 'En proceso') + ' - ' + porcentaje(clip.progreso) + '%</span></div>'
         : '') +

@@ -15,6 +15,7 @@ import { sincronizadorMeta } from './services/conexionesMeta.js';
 import colaSeries from './services/seriesQueue.js';
 import { programador } from './engine/programador.js';
 import { iniciarPurgaClips } from './limpieza-clips.js';
+import { autodiagnostico } from './engine/autodiagnostico.js';
 
 async function main() {
   await fs.mkdir(config.tmpDir, { recursive: true });
@@ -58,6 +59,9 @@ async function main() {
     sincronizadorMeta.iniciar();
     colaSeries.iniciar();
     // PROG_AUTOARRANQUE=on: el programador de publicaciones queda encendido solo tras cada deploy/reinicio (sin pulsar el boton).
+    // Autodiagnostico: verifica en Instagram/Facebook (API oficial, solo lectura) que cada envio quedo publicado (DIAG_AUTO=off lo apaga).
+    programador.alTerminar(() => autodiagnostico.pronto());
+    autodiagnostico.iniciar();
     programador.autoarrancar().catch((error) => logger.warn('Autoarranque del programador fallido', { mensaje: error.message }));
     sincronizarCookiesRedes().catch((error) => logger.warn('No se restauraron las sesiones de redes', { mensaje: error.message }));
   });
@@ -72,6 +76,7 @@ async function main() {
     detenerCola();
     sincronizadorMeta.detener();
     colaSeries.detener();
+    autodiagnostico.detener();
     programador.detener().catch(() => {});
     detenerPurga();
     detenerBarrido();

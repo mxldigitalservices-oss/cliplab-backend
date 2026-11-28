@@ -110,6 +110,13 @@ export function clasificarErrorGraph(httpStatus, err = {}) {
   return { ...base, codigo: 'META_ERROR', transitorio: false };
 }
 
+/** ¿El error de Graph dice que el objeto no existe / fue borrado? (code 100 + subcode 33, o el texto lo indica). */
+export function esObjetoInexistente(error) {
+  const texto = String((error && (error.message || '')) + ' ' + (error && (error.detalle || '')));
+  if (/"subcode":\s*33\b/.test(texto)) return true;
+  return /does not exist|cannot be loaded|no existe|has been deleted|unsupported get request/i.test(texto) && error && error.codigo !== 'TOKEN_INVALIDO' && error.codigo !== 'PERMISOS';
+}
+
 /**
  * Cliente de la Graph API. `deps`: { env, fetch, sleep, reloj }.
  */
@@ -337,7 +344,27 @@ export function crearClienteInstagram(deps = {}) {
     return { ok: true, containerId, mediaId, permalink, confirmadoPorEstado, segundos };
   }
 
-  return { verifyInstagramConnection, publishInstagramReel, obtenerCuotaPublicacion, inspeccionarToken, instagramConfigurado, graph };
+  /**
+   * Solo lectura: ¿el medio publicado existe de verdad en Instagram? GET /{mediaId}?fields=id,permalink,timestamp,media_type.
+   * Nunca lanza. { estado: 'encontrado' | 'no_encontrado' | 'inconcluso', mediaId?, permalink?, publicadoEn?, tipo?, motivo?, codigo? }
+   * 'inconcluso' = no se pudo preguntar (token, permisos, red): NO significa que la publicacion fallara.
+   */
+  async function verificarPublicacion({ mediaId } = {}) {
+    const id = String(mediaId || '').trim();
+    if (!/^\d{5,32}$/.test(id)) return { estado: 'inconcluso', motivo: 'Sin id de medio que consultar.' };
+    const c = cfg();
+    try {
+      exigirConfig(c);
+      const r = await graph('/' + id, { params: { fields: 'id,permalink,timestamp,media_type' }, c });
+      if (!r.id) return { estado: 'no_encontrado', mediaId: id, motivo: 'Instagram respondio sin el medio.' };
+      return { estado: 'encontrado', mediaId: String(r.id), permalink: r.permalink || null, publicadoEn: r.timestamp || null, tipo: r.media_type || null };
+    } catch (error) {
+      if (esObjetoInexistente(error)) return { estado: 'no_encontrado', mediaId: id, motivo: String(error.message).slice(0, 200), codigo: error.codigo };
+      return { estado: 'inconcluso', motivo: String(error.message || 'error').slice(0, 200), codigo: error.codigo || 'ERROR' };
+    }
+  }
+
+  return { verifyInstagramConnection, publishInstagramReel, obtenerCuotaPublicacion, inspeccionarToken, instagramConfigurado, verificarPublicacion, graph };
 }
 
 // Instancia por defecto (lee process.env en cada llamada, asi un cambio de variables en Railway se nota sin reiniciar codigo).
@@ -346,6 +373,7 @@ export const verifyInstagramConnection = cliente.verifyInstagramConnection;
 export const publishInstagramReel = cliente.publishInstagramReel;
 export const obtenerCuotaPublicacion = cliente.obtenerCuotaPublicacion;
 export const instagramConfigurado = cliente.instagramConfigurado;
+export const verificarPublicacionInstagram = cliente.verificarPublicacion;
 /** ¿El operador declaro que Meta Accounts Center reenvia a Facebook? (Meta NO expone este ajuste por API: es una declaracion.) */
 export const crosspostFacebookActivo = () => verdadero(process.env.IG_CROSSPOST_FACEBOOK) || verdadero(process.env.META_CROSSPOST_FB);
 

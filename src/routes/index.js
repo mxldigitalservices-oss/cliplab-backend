@@ -18,7 +18,7 @@ router.get('/api', (req, res) => {
     ok: true,
     name: 'ClipLab Pro API',
     version: '0.3.0',
-    endpoints: ['/health', '/api/status', '/api/panel/estado', '/api/panel/encolar', '/api/panel/sesion', '/api/panel/cookies-redes', '/api/panel/logo', '/api/panel/lote/aplicar', '/api/panel/envivo/estado', '/api/connections/status', '/api/publish/instagram', '/api/series', '/api/series/cola', '/api/programador/cola'],
+    endpoints: ['/health', '/api/status', '/api/panel/estado', '/api/panel/encolar', '/api/panel/sesion', '/api/panel/cookies-redes', '/api/panel/logo', '/api/panel/lote/aplicar', '/api/panel/envivo/estado', '/api/connections/status', '/api/publish/instagram', '/api/series', '/api/series/cola', '/api/programador/cola', '/api/programador/constancia', '/api/programador/diagnosticar'],
   });
 });
 

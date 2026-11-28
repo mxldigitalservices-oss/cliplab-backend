@@ -185,3 +185,45 @@ export function formatoTamano(bytes) {
   if (!Number.isFinite(n) || n <= 0) return '';
   return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 }
+
+/** "sáb 28 nov" a partir de un dia 'YYYY-MM-DD' ya expresado en la zona de la jornada (sin convertir de zona horaria). */
+export function etiquetaDia(fecha) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(fecha ?? ''));
+  if (!m) return 'Sin fecha';
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return DIAS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MESES[d.getUTCMonth()];
+}
+
+/** "2026-11-28 14:32:07" -> "28 nov · 14:32:07" (la hora exacta tal como la registro el servidor en la zona de la jornada). */
+export function fechaHoraBitacora(fila) {
+  if (!fila || !fila.fecha) return '—';
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(fila.fecha);
+  const dia = m ? Number(m[2]) + ' ' + MESES[Number(m[1]) - 1] : fila.fecha;
+  return dia + ' · ' + (fila.hora || '--:--:--');
+}
+
+/** Una linea con lo esencial del calendario: "3 turnos · proximo sáb 28 nov 15:40 (en 25 min) · Automático". */
+export function resumenCalendario(cal, ahoraMs = Date.now()) {
+  if (!cal || !cal.total) return 'Sin turnos asignados';
+  const p = cal.proximo;
+  const partes = [cal.total + (cal.total === 1 ? ' turno' : ' turnos')];
+  if (p && p.fecha) partes.push('próximo ' + etiquetaDia(p.fecha) + ' ' + p.hora + (Number.isFinite(p.enMinutos) ? ' (' + enRelativo(Date.parse(p.scheduledAt), ahoraMs) + ')' : ''));
+  return partes.join(' · ');
+}
+
+/** Totales de la bitacora para la cabecera: "12 envíos · 9 confirmados · 1 con problema · 2 sin verificar". */
+export function resumenBitacora(bit) {
+  if (!bit || !bit.total) return 'Aún no hay envíos registrados';
+  const r = bit.resumen || {};
+  const partes = [bit.total + (bit.total === 1 ? ' envío' : ' envíos')];
+  if (r.confirmados) partes.push(r.confirmados + ' confirmado' + (r.confirmados === 1 ? '' : 's'));
+  const problemas = (r.conProblema || 0) + (r.fallidos || 0);
+  if (problemas) partes.push(problemas + ' con problema');
+  if (r.sinVerificar) partes.push(r.sinVerificar + ' sin verificar');
+  return partes.join(' · ');
+}
+
+/** Solo enlaces https hacia la red (el permalink viene de la API, pero se valida antes de pintarlo como enlace). */
+export function enlaceSeguro(url) {
+  return typeof url === 'string' && /^https:\/\//i.test(url) ? url : '';
+}

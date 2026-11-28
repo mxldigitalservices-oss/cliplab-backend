@@ -11,6 +11,8 @@ import { requireMasterKey } from "../middleware/auth.js";
 import { diagnosticar } from "../engine/diagnostico.js";
 import { diagnosticarPublicacion } from "../engine/diagnostico-publicacion.js";
 import { estadoArchivo, listarPublicables } from "../limpieza-clips.js";
+import { construirCalendario, construirBitacora } from "../engine/constancia.js";
+import { autodiagnostico } from "../engine/autodiagnostico.js";
 
 const TOPE_POR_HORA = Number(process.env.PUBLICADOR_TOPE_HORA) || 2;
 
@@ -206,6 +208,66 @@ router.get(
   })
 );
 
+// Constancia del dashboard: calendario de turnos + bitacora historica (con el autodiagnostico guardado). Solo lectura, desde memoria.
+async function leerConstancia({ limite = 200, red = null } = {}) {
+  await programador.cargar().catch(() => {});
+  const cfg = programador.config || {};
+  const off = Number.isFinite(cfg.utcOffsetHoras) ? cfg.utcOffsetHoras : 0;
+  const jobs = programador.listar();
+  const historial = programador.historial(500);
+  const e = typeof programador.estado === "function" ? programador.estado() : {};
+  return {
+    calendario: construirCalendario(jobs, { ahora: Date.now(), utcOffsetHoras: off, autoprogramar: Boolean(cfg.autoprogramar) }),
+    bitacora: construirBitacora({ historial, jobs }, { limite, utcOffsetHoras: off, red }),
+    codigosPublicados: e.codigosPublicados ?? null,
+    caducidadDias: e.caducidadDias ?? null,
+    autodiagnostico: autodiagnostico.estado(),
+    generadoEn: new Date().toISOString(),
+  };
+}
+
+router.get(
+  "/api/programador/constancia",
+  ah(async (req, res) => {
+    const limite = Math.min(500, Math.max(1, Number(req.query.limite) || 100));
+    const red = REDES.includes(String(req.query.red || "")) ? String(req.query.red) : null;
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, ...(await leerConstancia({ limite, red })) });
+  })
+);
+
+router.get(
+  "/api/programador/calendario",
+  ah(async (req, res) => {
+    const { calendario } = await leerConstancia({ limite: 1 });
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, ...calendario });
+  })
+);
+
+router.get(
+  "/api/programador/bitacora",
+  ah(async (req, res) => {
+    const limite = Math.min(500, Math.max(1, Number(req.query.limite) || 200));
+    const red = REDES.includes(String(req.query.red || "")) ? String(req.query.red) : null;
+    const { bitacora } = await leerConstancia({ limite, red });
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, ...bitacora });
+  })
+);
+
+// Autodiagnostico a demanda: pregunta a Instagram/Facebook (API oficial, solo lectura) si lo enviado esta de verdad publicado.
+router.post(
+  "/api/programador/diagnosticar",
+  ah(async (req, res) => {
+    const jobId = req.body?.jobId ? idDe(req.body.jobId, "id del trabajo") : null;
+    const r = await autodiagnostico.barrer({ jobId, forzar: true });
+    if (!r.ok && r.motivo === "ocupado") return res.status(409).json({ ok: false, error: "Ya hay un diagnostico en curso: espera unos segundos." });
+    if (!r.ok) return res.status(500).json({ ok: false, error: mensajeError(r.motivo) });
+    res.json({ ok: true, diagnosticados: r.diagnosticados, diagnosticos: r.diagnosticos, ...(await leerConstancia({ limite: 100 })) });
+  })
+);
+
 router.post(
   "/api/programador/mongo/reconectar",
   ah(async (req, res) => {
@@ -283,8 +345,26 @@ router.post(
     if (resultados.some((r) => r.ok)) {
       store.actualizar(clipId, { estado: "publicado", etapa: "Publicado", publicadoEn: new Date().toISOString() });
     }
+    // Constancia: el envio directo tambien queda en la bitacora (hora exacta + codigo) y el codigo cuenta como publicado.
+    let publication_code = clip.publication_code ?? null;
+    try {
+      const guia = resultados.find((r) => r.red === "instagram" && r.copy) || resultados.find((r) => r.copy);
+      // Un ensayo (modo seco) no es una publicacion real: no deja constancia ni bloquea el codigo.
+      const simulado = String(req.body?.modo || process.env.PUBLICADOR_MODO || "").toLowerCase() === "seco" || (resultados.length > 0 && resultados.every((r) => r.ok && r.resultado?.simulado));
+      const job = simulado ? null : await programador.registrarEnvioDirecto({
+        clipId,
+        rutaVideo: clip.rutaVideo,
+        descripcion: guia?.copy?.descripcion ?? "",
+        etiquetas: guia?.copy?.hashtags ?? [],
+        plataformas: resultados.map((r) => r.red),
+        resultados: Object.fromEntries(resultados.map((r) => [r.red, r.resultado ? { ...r.resultado, ok: r.ok } : { ok: false, error: r.error || "Falló la publicación", transitorio: false }])),
+      });
+      if (job) { publication_code = job.publication_code; autodiagnostico.pronto(); }
+    } catch (e) {
+      aviso(`constancia ${clipId}:`, e.message);
+    }
     await invalidarCache(clipId);
-    res.status(codigoLote(resultados)).json({ ok: resultados.every((r) => r.ok), clipId, resultados });
+    res.status(codigoLote(resultados)).json({ ok: resultados.every((r) => r.ok), clipId, publication_code, resultados });
   })
 );
 

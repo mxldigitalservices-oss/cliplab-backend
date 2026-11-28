@@ -33,7 +33,7 @@
 import crypto from 'node:crypto';
 import { logger } from '../utils/logger.js';
 import { AppError, ocultarSecretos } from '../utils/errores.js';
-import { VERSION_MINIMA, clasificarErrorGraph, prepararCaption } from './instagramPublisher.js';
+import { VERSION_MINIMA, clasificarErrorGraph, prepararCaption, esObjetoInexistente } from './instagramPublisher.js';
 
 export class ErrorFacebook extends AppError {}
 
@@ -285,13 +285,35 @@ export function crearClienteFacebook(deps = {}) {
     return { ok: true, videoId, permalink, modo: c.modo, confirmado: est.confirmado, estado: est.estado, segundos };
   }
 
-  return { verifyFacebookConnection, publishFacebookReel, verificarReenvio, videosRecientes, facebookConfigurado, graph };
+  /**
+   * Solo lectura: ¿el video/Reel existe en la Pagina y en que estado esta? GET /{videoId}?fields=id,status,permalink_url,created_time.
+   * Nunca lanza. { estado: 'encontrado' | 'no_encontrado' | 'inconcluso', videoStatus?: 'ready'|'processing'|'error'|..., permalink?, creadoEn?, motivo? }
+   */
+  async function verificarPublicacion({ videoId } = {}) {
+    const id = String(videoId || '').trim();
+    if (!/^\d{5,32}$/.test(id)) return { estado: 'inconcluso', motivo: 'Sin id de video que consultar.' };
+    const c = cfg();
+    try {
+      exigirConfig(c);
+      const r = await graph('/' + id, { params: { fields: 'id,status,permalink_url,created_time' }, c });
+      if (!r.id) return { estado: 'no_encontrado', videoId: id, motivo: 'Facebook respondio sin el video.' };
+      let permalink = r.permalink_url || null;
+      if (permalink && permalink.startsWith('/')) permalink = 'https://www.facebook.com' + permalink;
+      return { estado: 'encontrado', videoId: String(r.id), videoStatus: String((r.status && r.status.video_status) || '').toLowerCase() || null, permalink, creadoEn: r.created_time || null };
+    } catch (error) {
+      if (esObjetoInexistente(error)) return { estado: 'no_encontrado', videoId: id, motivo: String(error.message).slice(0, 200), codigo: error.codigo };
+      return { estado: 'inconcluso', motivo: String(error.message || 'error').slice(0, 200), codigo: error.codigo || 'ERROR' };
+    }
+  }
+
+  return { verifyFacebookConnection, publishFacebookReel, verificarReenvio, verificarPublicacion, videosRecientes, facebookConfigurado, graph };
 }
 
 const cliente = crearClienteFacebook();
 export const verifyFacebookConnection = cliente.verifyFacebookConnection;
 export const publishFacebookReel = cliente.publishFacebookReel;
 export const verificarReenvio = cliente.verificarReenvio;
+export const verificarPublicacionFacebook = cliente.verificarPublicacion;
 export const videosRecientes = cliente.videosRecientes;
 export const facebookConfigurado = cliente.facebookConfigurado;
 /** FB_PUBLICAR_DIRECTO=on/directo: publicar SIEMPRE directo en la Pagina aunque Instagram ya la alimente por reenvio. */
