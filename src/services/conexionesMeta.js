@@ -9,9 +9,9 @@
 import { store } from '../storage/store.js';
 import { logger } from '../utils/logger.js';
 import cliente, { crosspostFacebookActivo, instagramConfigurado } from './instagramPublisher.js';
-import clienteFb, { facebookDirectoForzado } from './facebookPublisher.js';
+import clienteFb, { facebookDirectoForzado, facebookModo } from './facebookPublisher.js';
 
-export function crearSincronizadorMeta({ api = cliente, apiFb = clienteFb, almacen = store, env = process.env, configurado = instagramConfigurado, crosspost = () => crosspostFacebookActivo(), directoForzado = () => facebookDirectoForzado() } = {}) {
+export function crearSincronizadorMeta({ api = cliente, apiFb = clienteFb, almacen = store, env = process.env, configurado = instagramConfigurado, crosspost = () => crosspostFacebookActivo(), directoForzado = () => facebookDirectoForzado(), modoRespaldo = () => ['respaldo', 'auto'].includes(facebookModo()) } = {}) {
   let ultimo = null;
   let temporizador = null;
 
@@ -32,7 +32,7 @@ export function crearSincronizadorMeta({ api = cliente, apiFb = clienteFb, almac
     let ficha = null;
     if (fb) {
       ficha = fb.connected
-        ? { metodo: 'pagina_api', conectado: true, cuenta: fb.name || ('Pagina ' + fb.id), crosspost: crossActivo && !directoForzado(), verificadoEn: fb.verificadoEn }
+        ? { metodo: 'pagina_api', conectado: true, cuenta: fb.name || ('Pagina ' + fb.id), crosspost: crossActivo && !directoForzado(), respaldo: crossActivo && modoRespaldo(), verificadoEn: fb.verificadoEn }
         : { metodo: 'pagina_api', conectado: false, error: fb.error ? fb.error.mensaje : 'Sin conexion', codigo: fb.error ? fb.error.codigo : null, verificadoEn: fb.verificadoEn };
     } else if (crossActivo) {
       ficha = { metodo: 'crosspost', conectado: true, cuenta: ig.username ? 'Se publica desde @' + ig.username : 'Se publica desde Instagram', verificado: false, verificadoEn };
@@ -52,6 +52,8 @@ export function crearSincronizadorMeta({ api = cliente, apiFb = clienteFb, almac
         pagina: fb && fb.connected ? fb.name : null,
         pagina_error: fb && !fb.connected && fb.error ? fb.error : null,
         crosspost_facebook: crossActivo,
+        modo: facebookModo(),
+        respaldo_activo: Boolean(fb && fb.connected && crossActivo && modoRespaldo()),
         verificado: false,
       },
       configurado: hayConfig,

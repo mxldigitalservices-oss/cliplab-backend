@@ -9,6 +9,7 @@ import { store } from "../storage/store.js";
 import { config } from "../config/index.js";
 import { requireMasterKey } from "../middleware/auth.js";
 import { diagnosticar } from "../engine/diagnostico.js";
+import { diagnosticarPublicacion } from "../engine/diagnostico-publicacion.js";
 
 const TOPE_POR_HORA = Number(process.env.PUBLICADOR_TOPE_HORA) || 2;
 
@@ -180,6 +181,16 @@ router.get(
     const informe = await diagnosticar({ programador, chromium: quiere(req.query.chromium), almacen: quiere(req.query.almacen) });
     res.set("Cache-Control", "no-store");
     res.status(200).json({ success: informe.ok, data: informe, error: informe.ok ? null : "Hay bloques con problemas: revisa chromium, cola y mongo" });
+  })
+);
+
+// Por que los clips no se publican solos: recorre la cadena render -> AUTO_PUBLICAR -> cola -> ritmo -> publicador (solo lectura).
+router.get(
+  "/api/programador/diagnostico-publicacion",
+  ah(async (req, res) => {
+    const informe = await diagnosticarPublicacion({});
+    res.set("Cache-Control", "no-store");
+    res.status(200).json({ success: informe.ok, data: informe, error: informe.ok ? null : informe.resumen });
   })
 );
 

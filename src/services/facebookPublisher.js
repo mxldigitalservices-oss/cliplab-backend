@@ -7,8 +7,15 @@
 //    META_APP_SECRET        (opcional) firma cada llamada con appsecret_proof
 //    FB_GRAPH_VERSION       (opcional) por defecto IG_GRAPH_VERSION o v21.0; se rechaza cualquier version menor a v21
 //    FB_PUBLISH_MODE        reels (por defecto) | videos
-//    FB_PUBLICAR_DIRECTO=on publica directo en la Pagina AUNQUE el reenvio desde Instagram (Accounts Center) este activo.
-//                           Ojo: con ambos activos el Reel puede salir dos veces; desactiva el reenvio en Accounts Center.
+//    FB_PUBLICAR_DIRECTO    como sale Facebook cuando el reenvio desde Instagram (Accounts Center) esta activo:
+//        respaldo (o fallback/backup)  Plan B en cascada: Instagram primero; el reenvio cubre Facebook; si Instagram FALLA se publica
+//                                      directo en la Pagina con este token (y, con FB_VERIFICAR_REENVIO=on, tambien si el reenvio no llega)
+//        (vacio / auto)                igual que respaldo cuando hay reenvio activo y credenciales de Pagina
+//        on / directo                  publica SIEMPRE directo en la Pagina (con el reenvio activo el Reel sale dos veces)
+//        off                           nunca usa el token de Pagina cuando hay reenvio (sin Plan B)
+//    FB_RESPALDO_TRAS_INTENTOS (1)  intentos fallidos de Instagram antes de activar el Plan B (un error permanente lo activa de inmediato)
+//    FB_VERIFICAR_REENVIO=on        tras publicar en Instagram, comprueba que el Reel aparezca en la Pagina; si no aparece, Plan B
+//    FB_REENVIO_ESPERA_SEG (180) / FB_REENVIO_SONDEO_SEG (20)   cuanto espera el reenvio y cada cuanto lo busca
 //    FB_PUBLISH_TIMEOUT_MIN (10) tiempo maximo esperando a que Facebook procese el video
 //    PUBLIC_BASE_URL        Meta descarga el video desde una URL publica (/clips/<archivo>.mp4)
 //
@@ -38,6 +45,26 @@ const numero = (v, porDefecto) => {
 };
 const dormirReal = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
+/** off | directo | respaldo | auto (auto = respaldo si hay reenvio activo y credenciales de Pagina). */
+export function facebookModo(env = process.env) {
+  const v = String(env.FB_PUBLICAR_DIRECTO ?? '').trim().toLowerCase();
+  if (/^(respaldo|fallback|backup|failover|plan-?b)$/.test(v)) return 'respaldo';
+  if (/^(1|true|si|sí|on|yes|directo|siempre)$/.test(v)) return 'directo';
+  if (/^(0|false|no|off|nunca)$/.test(v)) return 'off';
+  return 'auto';
+}
+
+export function ajustesRespaldo(env = process.env) {
+  return {
+    verificar: verdadero(env.FB_VERIFICAR_REENVIO),
+    esperaSeg: numero(env.FB_REENVIO_ESPERA_SEG, 180),
+    sondeoSeg: numero(env.FB_REENVIO_SONDEO_SEG, 20),
+    trasIntentos: Math.max(1, Math.floor(numero(env.FB_RESPALDO_TRAS_INTENTOS, 1))),
+  };
+}
+
+const huella = (t) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ]/gu, '').trim();
+
 export function leerConfigFacebook(env = process.env) {
   const pedida = String(env.FB_GRAPH_VERSION || env.IG_GRAPH_VERSION || 'v21.0').trim();
   const m = /^v(\d+)\.(\d+)$/.exec(pedida);
@@ -51,7 +78,8 @@ export function leerConfigFacebook(env = process.env) {
     versionSolicitada: pedida,
     versionValida,
     modo: modo === 'videos' ? 'videos' : 'reels',
-    directoForzado: verdadero(env.FB_PUBLICAR_DIRECTO),
+    modoPublicacion: facebookModo(env),
+    directoForzado: facebookModo(env) === 'directo',
     timeoutPublicacionMs: numero(env.FB_PUBLISH_TIMEOUT_MIN, 10) * 60 * 1000,
     sondeoMinMs: numero(env.FB_POLL_MIN_SEG, 3) * 1000,
     sondeoMaxMs: numero(env.FB_POLL_MAX_SEG, 10) * 1000,
@@ -164,6 +192,51 @@ export function crearClienteFacebook(deps = {}) {
   }
 
   /**
+   * ¿Llego a la Pagina el Reel que Instagram reenvio? Mira los ultimos videos/reels de la Pagina creados desde `desde` (ms).
+   * Devuelve { estado: 'encontrado' | 'no_encontrado' | 'inconcluso', videoId?, permalink?, motivo? }.
+   * 'inconcluso' = no se pudo leer la Pagina (permiso pages_read_engagement o error de red): NO se debe publicar de nuevo por eso.
+   */
+  async function verificarReenvio({ desde, caption = '' } = {}) {
+    const c = cfg();
+    exigirConfig(c);
+    const corte = Number(desde) - 120000;      // margen por diferencia de relojes
+    const marca = huella(caption).slice(0, 20);
+    let consultas = 0;
+    for (const ruta of ['/video_reels', '/videos']) {
+      try {
+        const r = await graph('/' + c.pageId + ruta, { params: { fields: 'id,created_time,description,permalink_url', limit: '10' }, c });
+        consultas += 1;
+        for (const v of Array.isArray(r.data) ? r.data : []) {
+          const t = Date.parse(v.created_time);
+          if (!Number.isFinite(t) || t < corte) continue;
+          const d = huella(v.description);
+          if (!marca || !d || d.includes(marca)) return { estado: 'encontrado', videoId: String(v.id), permalink: v.permalink_url || null };
+        }
+      } catch (error) {
+        logger.warn('Facebook: no se pudo leer ' + ruta + ' de la Pagina', { codigo: error.codigo, mensaje: error.message });
+      }
+    }
+    if (consultas === 0) return { estado: 'inconcluso', motivo: 'No se pudo leer los videos de la Pagina (revisa el permiso pages_read_engagement del token).' };
+    return { estado: 'no_encontrado' };
+  }
+
+  /** Ultimos videos/reels de la Pagina (id, fecha, inicio de la descripcion): sirve para comprobar si el reenvio se ve por API. */
+  async function videosRecientes() {
+    const c = cfg();
+    exigirConfig(c);
+    const salida = { video_reels: null, videos: null };
+    for (const [clave, ruta] of [['video_reels', '/video_reels'], ['videos', '/videos']]) {
+      try {
+        const r = await graph('/' + c.pageId + ruta, { params: { fields: 'id,created_time,description', limit: '10' }, c });
+        salida[clave] = (Array.isArray(r.data) ? r.data : []).map((v) => ({ id: String(v.id), creado: v.created_time || null, descripcion: String(v.description || '').slice(0, 60) }));
+      } catch (error) {
+        salida[clave] = { error: error.codigo || 'ERROR', mensaje: error.message };
+      }
+    }
+    return salida;
+  }
+
+  /**
    * Publica un Reel/video en la Pagina.
    * @returns {Promise<{ok:true, videoId:string|null, permalink:string|null, modo:string, confirmado:boolean, estado:string, segundos:number}>}
    */
@@ -212,14 +285,16 @@ export function crearClienteFacebook(deps = {}) {
     return { ok: true, videoId, permalink, modo: c.modo, confirmado: est.confirmado, estado: est.estado, segundos };
   }
 
-  return { verifyFacebookConnection, publishFacebookReel, facebookConfigurado, graph };
+  return { verifyFacebookConnection, publishFacebookReel, verificarReenvio, videosRecientes, facebookConfigurado, graph };
 }
 
 const cliente = crearClienteFacebook();
 export const verifyFacebookConnection = cliente.verifyFacebookConnection;
 export const publishFacebookReel = cliente.publishFacebookReel;
+export const verificarReenvio = cliente.verificarReenvio;
+export const videosRecientes = cliente.videosRecientes;
 export const facebookConfigurado = cliente.facebookConfigurado;
-/** FB_PUBLICAR_DIRECTO=on: publicar directo en la Pagina aunque Instagram ya la alimente por reenvio. */
-export const facebookDirectoForzado = () => verdadero(process.env.FB_PUBLICAR_DIRECTO);
+/** FB_PUBLICAR_DIRECTO=on/directo: publicar SIEMPRE directo en la Pagina aunque Instagram ya la alimente por reenvio. */
+export const facebookDirectoForzado = () => facebookModo() === 'directo';
 
 export default cliente;

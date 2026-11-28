@@ -18,6 +18,7 @@ import { limpiarClipPublicado } from '../utils/tmpCleaner.js';
 import { armarTexto } from '../engine/publicador.js';
 import cliente, { urlPublicaDeClip, crosspostFacebookActivo } from '../services/instagramPublisher.js';
 import { sincronizadorMeta } from '../services/conexionesMeta.js';
+import clienteFacebook from '../services/facebookPublisher.js';
 
 const envolver = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
@@ -28,6 +29,13 @@ export function crearRouterConexiones({ sincronizador = sincronizadorMeta } = {}
     res.set('Cache-Control', 'no-store');
     const estado = await sincronizador.sincronizar();
     res.status(200).json(estado);
+  }));
+  // Ultimos videos/reels de la Pagina vistos por API. Sirve para comprobar si un Reel reenviado desde Instagram aparece aqui
+  // ANTES de activar FB_VERIFICAR_REENVIO=on (si no aparece, la verificacion daria falsos negativos y duplicaria publicaciones).
+  router.get('/facebook/videos-recientes', envolver(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!clienteFacebook.facebookConfigurado()) throw new AppError('Faltan FB_PAGE_ID / FB_PAGE_ACCESS_TOKEN.', { status: 400, codigo: 'SIN_CONFIG' });
+    res.status(200).json({ ok: true, ...(await clienteFacebook.videosRecientes()) });
   }));
   return router;
 }

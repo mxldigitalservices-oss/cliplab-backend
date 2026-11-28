@@ -125,3 +125,55 @@ test('validaciones: URL https obligatoria y configuracion presente', async () =>
   await assert.rejects(crearClienteFacebook({ env: {}, fetch: m.fetch }).publishFacebookReel({ videoUrl: 'https://x.test/a.mp4' }), (e) => e.codigo === 'SIN_CONFIG');
   assert.equal(m.llamadas.length, 0);
 });
+
+// ---- modo respaldo: configuracion y verificacion del reenvio ----
+const { facebookModo, ajustesRespaldo } = await import('../src/services/facebookPublisher.js');
+
+test('FB_PUBLICAR_DIRECTO: respaldo / directo / off / auto', () => {
+  for (const v of ['respaldo', 'fallback', 'backup', 'FAILOVER', 'plan-b']) assert.equal(facebookModo({ FB_PUBLICAR_DIRECTO: v }), 'respaldo', v);
+  for (const v of ['on', 'true', '1', 'directo', 'si']) assert.equal(facebookModo({ FB_PUBLICAR_DIRECTO: v }), 'directo', v);
+  for (const v of ['off', 'false', '0', 'no']) assert.equal(facebookModo({ FB_PUBLICAR_DIRECTO: v }), 'off', v);
+  assert.equal(facebookModo({}), 'auto');
+  assert.equal(facebookModo({ FB_PUBLICAR_DIRECTO: 'cualquier-cosa' }), 'auto');
+  assert.equal(leerConfigFacebook({ ...ENV, FB_PUBLICAR_DIRECTO: 'on' }).directoForzado, true);
+  assert.equal(leerConfigFacebook({ ...ENV, FB_PUBLICAR_DIRECTO: 'respaldo' }).directoForzado, false);
+});
+
+test('ajustesRespaldo: valores por defecto seguros (verificacion apagada, Plan B tras 1 intento)', () => {
+  assert.deepEqual(ajustesRespaldo({}), { verificar: false, esperaSeg: 180, sondeoSeg: 20, trasIntentos: 1 });
+  assert.deepEqual(ajustesRespaldo({ FB_VERIFICAR_REENVIO: 'on', FB_REENVIO_ESPERA_SEG: '60', FB_RESPALDO_TRAS_INTENTOS: '3' }), { verificar: true, esperaSeg: 60, sondeoSeg: 20, trasIntentos: 3 });
+});
+
+test('verificarReenvio: encuentra un Reel reciente (por tiempo y huella del texto) y descarta los viejos o de otro texto', async () => {
+  const desde = Date.parse('2026-01-01T12:00:00Z');
+  const m = falso((l) => (l.ruta.endsWith('/video_reels')
+    ? { cuerpo: { data: [
+      { id: 'viejo', created_time: '2026-01-01T09:00:00+0000', description: 'Mi caption de prueba' },
+      { id: 'otro', created_time: '2026-01-01T12:01:00+0000', description: 'Algo totalmente distinto' },
+    ] } }
+    : { cuerpo: { data: [{ id: 'cross1', created_time: '2026-01-01T12:01:30+0000', description: 'Mi caption de prueba #uno', permalink_url: 'https://facebook.com/r/1' }] } }));
+  const api = crearClienteFacebook({ env: ENV, fetch: m.fetch });
+  const r = await api.verificarReenvio({ desde, caption: 'Mi caption de prueba' });
+  assert.deepEqual([r.estado, r.videoId], ['encontrado', 'cross1']);
+  assert.ok(m.llamadas.every((l) => l.metodo === 'GET'), 'verificar nunca publica');
+  const nada = falso(() => ({ cuerpo: { data: [{ id: 'viejo', created_time: '2026-01-01T09:00:00+0000', description: 'Mi caption de prueba' }] } }));
+  assert.equal((await crearClienteFacebook({ env: ENV, fetch: nada.fetch }).verificarReenvio({ desde, caption: 'Mi caption de prueba' })).estado, 'no_encontrado');
+});
+
+test('verificarReenvio: sin permiso de lectura es "inconcluso" (no "no_encontrado"), para no duplicar', async () => {
+  const m = falso(() => ({ status: 403, error: { message: 'Permissions error', code: 200 } }));
+  const r = await crearClienteFacebook({ env: ENV, fetch: m.fetch }).verificarReenvio({ desde: Date.now(), caption: 'x' });
+  assert.equal(r.estado, 'inconcluso');
+  assert.match(r.motivo, /pages_read_engagement/);
+});
+
+test('videosRecientes: resume ambos listados y reporta el error de cada uno sin filtrar el token', async () => {
+  const m = falso((l) => (l.ruta.endsWith('/video_reels')
+    ? { cuerpo: { data: [{ id: 'r1', created_time: '2026-01-01T10:00:00+0000', description: 'x'.repeat(200) }] } }
+    : { status: 400, error: { message: 'fallo ' + TOKEN, code: 100 } }));
+  const r = await crearClienteFacebook({ env: ENV, fetch: m.fetch }).videosRecientes();
+  assert.equal(r.video_reels[0].id, 'r1');
+  assert.equal(r.video_reels[0].descripcion.length, 60);
+  assert.ok(r.videos.error);
+  assert.ok(!JSON.stringify(r).includes(TOKEN));
+});

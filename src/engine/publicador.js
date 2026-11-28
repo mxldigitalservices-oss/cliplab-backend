@@ -404,24 +404,103 @@ function anotarEnClip(almacen, clip, campos) {
   } catch { /* el clip pudo archivarse o borrarse */ }
 }
 
-/** Decide como sale Facebook (ver el comentario de publicarClip). Funcion pura: facilita probar la matriz de casos. */
+/** Modo efectivo de Facebook: off | directo | respaldo. (Dobles de prueba sin facebookModo: se deduce de facebookDirectoForzado.) */
+export function modoFacebookEfectivo(ig, fb) {
+  let modo = typeof fb.facebookModo === 'function' ? fb.facebookModo() : (fb.facebookDirectoForzado() ? 'directo' : 'off');
+  if (modo === 'auto') modo = ig.crosspostFacebookActivo() && fb.facebookConfigurado() ? 'respaldo' : 'off';
+  return modo;
+}
+
+/**
+ * Decide como sale Facebook (funcion pura: facilita probar la matriz de casos).
+ *   respaldo          reenvio activo + credenciales de Pagina + Instagram sale en esta llamada: Instagram primero; el reenvio cubre
+ *                     Facebook; si Instagram falla (o el reenvio no llega, con FB_VERIFICAR_REENVIO=on) entra el Plan B directo
+ *   respaldo_previo   igual, pero Instagram ya salio en una ejecucion anterior: solo se comprueba el reenvio / Plan B
+ *   crosspost         (sin Plan B) Facebook sale con el Reel de Instagram
+ *   crosspost_previo  el clip ya esta en Instagram: no se duplica
+ *   directo           publicacion directa en la Pagina por Graph API
+ *   esperar_instagram reenvio activo, sin credenciales de Pagina y el clip aun no salio en Instagram: reintento (nunca Chromium)
+ *   cookies           ninguna API configurada: flujo de siempre
+ */
 export function decidirFacebook({ ig, fb, plataformas, igOficial, clip, almacen }) {
   const crosspost = ig.crosspostFacebookActivo();
-  const forzado = fb.facebookDirectoForzado();
-  if (crosspost && igOficial && !forzado) return 'crosspost';
+  const modo = modoFacebookEfectivo(ig, fb);
+  const configurado = fb.facebookConfigurado();
   let yaEnInstagram = false;
   try { yaEnInstagram = Boolean(clip && clip.clipId && almacen && almacen.buscar(clip.clipId)?.instagram?.mediaId); } catch { /* sin dato */ }
-  if (fb.facebookConfigurado()) return crosspost && !forzado && yaEnInstagram ? 'crosspost_previo' : 'directo';
+
+  if (crosspost && configurado && modo === 'respaldo') {
+    if (igOficial) return 'respaldo';
+    return yaEnInstagram ? 'respaldo_previo' : 'directo';
+  }
+  const forzado = modo === 'directo';
+  if (crosspost && igOficial && !forzado) return 'crosspost';
+  if (configurado) return crosspost && !forzado && yaEnInstagram ? 'crosspost_previo' : 'directo';
   if (crosspost) return yaEnInstagram ? 'crosspost_previo' : 'esperar_instagram';
   return 'cookies';
 }
 
+const AJUSTES_RESPALDO_DEFECTO = { verificar: false, esperaSeg: 180, sondeoSeg: 20, trasIntentos: 1 };
+const dormirReal = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+/**
+ * Facebook en modo respaldo (cascada). Nunca lanza.
+ *  1) Instagram salio bien  -> Facebook queda cubierto por el reenvio (no se publica dos veces). Con FB_VERIFICAR_REENVIO=on se
+ *     comprueba en la Pagina; si el Reel no aparece dentro de la ventana, entra el Plan B. Si la comprobacion no es posible
+ *     (permisos/red) se da por cubierto: un duplicado es peor que no verificar.
+ *  2) Instagram fallo       -> Plan B directo en la Pagina de inmediato si el error es permanente o ya se agotaron
+ *     FB_RESPALDO_TRAS_INTENTOS intentos; si no, Facebook espera al reintento de Instagram.
+ */
+async function resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, reloj, resultadoIg, o }) {
+  const aj = typeof fb.ajustesRespaldo === 'function' ? fb.ajustesRespaldo() : AJUSTES_RESPALDO_DEFECTO;
+  const ahoraMs = o.ahoraMs || Date.now;
+  const dormir = o.dormir || dormirReal;
+  const planB = async (motivo) => {
+    const r = await publicarFacebookOficial(clip, { fb, urlPublica: ig.urlPublicaDeClip, reloj, almacen, via: 'respaldo', motivo });
+    return r.ok ? { ...r, via: 'respaldo', motivoRespaldo: motivo, detalle: 'PLAN B: ' + motivo + '. ' + r.detalle } : { ...r, via: 'respaldo', motivoRespaldo: motivo };
+  };
+  const cubierto = (extra) => ({ ok: true, error: null, codigo: 'CROSSPOST', transitorio: false, simulado: false, timestamp: reloj(), ...extra });
+
+  let desde;
+  if (decision === 'respaldo') {
+    if (!resultadoIg || !resultadoIg.ok) {
+      const permanente = resultadoIg && resultadoIg.transitorio === false;
+      const intento = Number(clip.intento) || 1;
+      if (permanente || intento >= aj.trasIntentos) return planB('Instagram fallo (' + String((resultadoIg && (resultadoIg.codigo || resultadoIg.error)) || 'sin detalle').slice(0, 120) + ')');
+      return { ...resultadoIg, detalle: 'Facebook espera al reintento de Instagram (Plan B tras ' + aj.trasIntentos + ' intento(s)): ' + String((resultadoIg && resultadoIg.error) || '').slice(0, 250) };
+    }
+    desde = ahoraMs();
+  } else {
+    let previo = null;
+    try { previo = almacen.buscar(clip.clipId)?.instagram?.publicadoEn; } catch { /* sin dato */ }
+    desde = Number.isFinite(Date.parse(previo)) ? Date.parse(previo) : ahoraMs();
+  }
+
+  if (!aj.verificar || typeof fb.verificarReenvio !== 'function') {
+    return cubierto({ detalle: 'Instagram publico y Meta Accounts Center lo reenvia a Facebook (sin verificar; activa FB_VERIFICAR_REENVIO=on para comprobarlo)', verificado: false });
+  }
+  const caption = armarTexto(descripcionEfectiva(clip), clip.etiquetas);
+  const limite = desde + aj.esperaSeg * 1000;
+  for (;;) {
+    let v;
+    try { v = await fb.verificarReenvio({ desde, caption }); } catch (error) { v = { estado: 'inconcluso', motivo: error.message }; }
+    if (v.estado === 'encontrado') {
+      anotarEnClip(almacen, clip, { facebook: { videoId: v.videoId, permalink: v.permalink, via: 'reenvio', publicadoEn: new Date().toISOString() } });
+      return cubierto({ detalle: 'Reenvio de Instagram verificado en la Pagina (' + v.videoId + ')', verificado: true, videoId: v.videoId, permalink: v.permalink });
+    }
+    if (v.estado === 'inconcluso') return cubierto({ detalle: 'Instagram publico; no se pudo verificar el reenvio (' + String(v.motivo || 'sin detalle').slice(0, 200) + '). Se da por cubierto para no duplicar.', verificado: false });
+    if (ahoraMs() + aj.sondeoSeg * 1000 > limite) break;
+    await dormir(aj.sondeoSeg * 1000);
+  }
+  return planB('el reenvio de Instagram no aparecio en la Pagina tras ' + aj.esperaSeg + ' s');
+}
+
 /** Publica UN clip en la Pagina de Facebook por la Graph API oficial. Nunca lanza. */
-async function publicarFacebookOficial(clip, { fb, urlPublica, reloj, almacen }) {
+async function publicarFacebookOficial(clip, { fb, urlPublica, reloj, almacen, via = 'directo', motivo = null }) {
   try {
     const caption = armarTexto(descripcionEfectiva(clip), clip.etiquetas);
     const r = await fb.publishFacebookReel({ videoUrl: urlPublica(clip.rutaVideo), caption, titulo: clip.titulo || clip.title || '' });
-    anotarEnClip(almacen, clip, { facebook: { videoId: r.videoId, permalink: r.permalink, publicadoEn: new Date().toISOString() } });
+    anotarEnClip(almacen, clip, { facebook: { videoId: r.videoId, permalink: r.permalink, via, ...(motivo ? { motivo } : {}), publicadoEn: new Date().toISOString() } });
     return {
       ok: true, error: null, codigo: 'OK', transitorio: false, simulado: false, timestamp: reloj(),
       detalle: 'Publicado en la Pagina de Facebook por la API oficial (' + (r.videoId || 'sin id') + (r.confirmado ? '' : ', sin confirmar el procesamiento') + ')',
@@ -480,12 +559,7 @@ export async function publicarClip(clip, o = {}) {
 
   // ---- Redes con API OFICIAL (Graph API). Las cookies/Chromium quedan SOLO de respaldo. ----
   //  Instagram: Graph API si hay IG_ACCESS_TOKEN + IG_USER_ID.
-  //  Facebook (decidirFacebook):
-  //    crosspost         Instagram va en la misma llamada y el reenvio de Meta Accounts Center esta activo: Facebook sale con el Reel
-  //    crosspost_previo  el clip ya esta en Instagram (el reenvio ya ocurrio): no se duplica
-  //    directo           FB_PAGE_ACCESS_TOKEN + FB_PAGE_ID: se publica en la Pagina por Graph API
-  //    esperar_instagram reenvio activo, sin credenciales de Pagina y el clip aun no salio en Instagram: reintento, NUNCA Chromium
-  //    cookies           ninguna API configurada: flujo de siempre
+  //  Facebook: ver decidirFacebook() (respaldo en cascada, crosspost, directo, esperar_instagram, cookies).
   const resueltas = new Set();
   const ig = o.instagramOficial || instagramOficial;
   const fb = o.facebookOficial || facebookOficial;
@@ -498,7 +572,10 @@ export async function publicarClip(clip, o = {}) {
     }
     if (plataformas.includes('facebook')) {
       const decision = decidirFacebook({ ig, fb, plataformas, igOficial, clip, almacen });
-      if (decision === 'crosspost') {
+      if (decision === 'respaldo' || decision === 'respaldo_previo') {
+        resultados.facebook = await resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, reloj, resultadoIg: resultados.instagram, o });
+        resueltas.add('facebook');
+      } else if (decision === 'crosspost') {
         const r = resultados.instagram;
         resultados.facebook = r.ok
           ? { ok: true, error: null, codigo: 'CROSSPOST', detalle: 'Reenviado a Facebook por Meta Accounts Center (declarado, no verificable por API)', timestamp: reloj(), transitorio: false, simulado: false, verificado: false }

@@ -749,7 +749,31 @@ export function crearProgramador(o = {}) {
     await cargada;
   }
 
-  return { iniciar, autoarrancar, detener, cargar, tick, encolar, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
+  /**
+   * Por que el programador NO esta publicando ahora mismo (sin ejecutar nada). Reusa evaluar(), la misma regla que aplica tick().
+   * motivo: apagado | no-iniciado | cupo-horario | dia-inactivo | fuera-de-horario | cupo-diario | espera-cadencia | sin-pendientes | listo
+   */
+  function motivoEspera() {
+    if (detenido) return { motivo: 'apagado' };
+    if (!cargada) return { motivo: 'no-iniciado' };
+    const ms = ahora();
+    const d = evaluar(ms);
+    const { plan } = planDe(ms);
+    return {
+      motivo: d.ok ? 'listo' : d.motivo,
+      horaLocal: Math.round(horaLocal(ms) * 100) / 100,
+      horario: { desde: cfg.horaDesde, hasta: cfg.horaHasta, utcOffsetHoras: cfg.utcOffsetHoras },
+      planHoy: { activo: Boolean(plan.activo), objetivo: plan.objetivo ?? null, ejecutados: ejecucionesDelDia(ms), desde: Number.isFinite(plan.desde) ? iso(plan.desde) : null },
+      enviosPorDia: { min: cfg.enviosDiaMin, max: cfg.enviosDiaMax },
+      cupoHorario: { usados: ejecucionesEnVentana(ms), maximo: cfg.maxPorVentana },
+      cadenciaMin: { gapMin: Math.round(cfg.gapMinMs / MIN), gapMax: Math.round(cfg.gapMaxMs / MIN) },
+      proximaEjecucionMin: datos.estado.proximaEjecucionMin ? iso(datos.estado.proximaEjecucionMin) : null,
+      timeoutPublicacionMin: Math.round(cfg.timeoutMs / MIN),
+      maxIntentos: cfg.maxIntentos,
+    };
+  }
+
+  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
 }
 
 export const programador = crearProgramador();
