@@ -289,6 +289,16 @@ function archivar(ids) {
   return n;
 }
 
+/** Borra del registro los clips indicados (nunca uno en proceso). Los archivos los borra quien llama. Devuelve cuantos elimino. */
+function eliminarClips(ids) {
+  const set = new Set(ids);
+  const antes = datos.clips.length;
+  datos.clips = datos.clips.filter((c) => !(set.has(c.id) && c.estado !== 'procesando'));
+  const n = antes - datos.clips.length;
+  if (n) marcarSucio();
+  return n;
+}
+
 function desarchivar() {
   let n = 0;
   for (const clip of datos.clips) {
@@ -343,6 +353,7 @@ export const store = {
   completar,
   fallar,
   retirarVideo,
+  eliminarClips,
   clipsDonde,
   archivar,
   desarchivar,

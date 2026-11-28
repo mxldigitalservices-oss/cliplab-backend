@@ -14,11 +14,13 @@ import { iniciarBarridoTmp } from './utils/tmpCleaner.js';
 import { sincronizadorMeta } from './services/conexionesMeta.js';
 import colaSeries from './services/seriesQueue.js';
 import { programador } from './engine/programador.js';
+import { iniciarPurgaClips } from './limpieza-clips.js';
 
 async function main() {
   await fs.mkdir(config.tmpDir, { recursive: true });
   await fs.mkdir(config.clipsDir, { recursive: true });
   await fs.rm(path.join(config.tmpDir, 'jobs'), { recursive: true, force: true });
+  await fs.rm(path.join(config.tmpDir, 'envivo'), { recursive: true, force: true });   // las sesiones en vivo no sobreviven a un reinicio
   // Cookies descifradas que pudieron quedar de una ejecucion anterior interrumpida.
   await fs.rm(path.join(config.tmpDir, 'sesion'), { recursive: true, force: true });
 
@@ -37,6 +39,7 @@ async function main() {
 
   let detenerPurga = () => {};
   let detenerBarrido = () => {};
+  let detenerPurgaClips = () => {};
   const app = createApp();
 
   const server = app.listen(config.port, config.host, () => {
@@ -49,6 +52,8 @@ async function main() {
     // Temporales: subidas viejas, carpetas de trabajo huerfanas y clips antiguos (nunca los que aun esperan publicarse).
     detenerPurga = iniciarPurgaUploads();
     detenerBarrido = iniciarBarridoTmp({ protegidas: () => colaSeries.rutasPendientes() });
+    // Clips rotos (sin mp4 / 0 bytes), caducados y archivos huerfanos: purga a los 15 s de arrancar y cada hora (PURGA_CLIPS_AUTO=off la apaga).
+    detenerPurgaClips = iniciarPurgaClips({ programador, colaSeries });
     // Meta: verifica el token de Instagram al arrancar y cada META_VERIFICAR_MIN (30) min; cola ordenada de series.
     sincronizadorMeta.iniciar();
     colaSeries.iniciar();
@@ -70,6 +75,7 @@ async function main() {
     programador.detener().catch(() => {});
     detenerPurga();
     detenerBarrido();
+    detenerPurgaClips();
 
     server.close((error) => {
       if (error) {

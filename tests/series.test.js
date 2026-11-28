@@ -296,3 +296,20 @@ test('cola: sin configuracion de Instagram espera; reinicio a mitad de publicaci
   assert.equal(it.ultimoError.codigo, 'INTERRUMPIDO');
   assert.equal(q2.rutasPendientes().size, 0);
 });
+
+test('cola de series: el historial no crece sin limite (publicadas/canceladas viejas se podan; las fallidas se conservan)', async () => {
+  let t = Date.parse('2026-03-01T10:00:00Z');
+  const q = crearColaSeries({
+    rutaJson: path.join(raiz, 'q-poda.json'), ahora: () => t, configurado: () => true, almacen: { actualizar() {} }, limpiar: async () => {},
+    publicar: async (it) => { if (it.serieId === 'F') throw Object.assign(new Error('rechazado'), { codigo: 'MEDIA_INVALIDA', transitorio: false }); return { mediaId: 'm' }; },
+    env: { SERIES_INTERVALO_MIN: '0', SERIES_HISTORIAL_DIAS: '14' },
+  });
+  q.encolarSerie({ serieId: 'OK', episodios: episodios(1) });
+  q.encolarSerie({ serieId: 'F', episodios: episodios(1) });
+  await q.tick(); t += 1000; await q.tick();
+  assert.equal(q.listar().length, 2);
+  assert.equal(q.podarTerminados(), 0, 'recientes: se conservan');
+  t += 15 * 24 * 60 * MIN;
+  assert.equal(q.podarTerminados(), 1, 'la publicada con mas de 14 dias sale de la cola');
+  assert.deepEqual(q.listar().map((x) => x.estado), ['failed'], 'la fallida se conserva para reintentar');
+});

@@ -2,14 +2,17 @@ import { Router } from 'express';
 import { requireMasterKey } from '../middleware/auth.js';
 import { store } from '../storage/store.js';
 import { seleccionarParaLimpiar, ErrorLimpieza } from '../limpieza.js';
+import { purgarClips, ErrorPurga } from '../limpieza-clips.js';
+import { programador as programadorDefecto } from '../engine/programador.js';
+import colaSeriesDefecto from '../services/seriesQueue.js';
 
 // Limpieza de la bandeja: archivar (no borrar) clips ya descargados o procesados, y deshacerlo.
-export function crearRouterLimpieza({ almacen = store } = {}) {
+export function crearRouterLimpieza({ almacen = store, programador = programadorDefecto, colaSeries = colaSeriesDefecto, purgar = purgarClips } = {}) {
   const router = Router();
   router.use(requireMasterKey);
 
   const responder = (res, next, error) => {
-    if (error instanceof ErrorLimpieza) return res.status(error.status).json({ ok: false, error: error.message });
+    if (error instanceof ErrorLimpieza || error instanceof ErrorPurga) return res.status(error.status).json({ ok: false, error: error.message });
     return next(error);
   };
 
@@ -42,6 +45,26 @@ export function crearRouterLimpieza({ almacen = store } = {}) {
     const archivados = req.body && req.body.archivar === true && (clip.estado === 'listo' || clip.estado === 'publicado')
       ? almacen.archivar([clip.id]) : 0;
     return res.status(200).json({ ok: true, archivados });
+  });
+
+  // Purga de clips rotos (sin archivo / 0 bytes), caducados y archivos huerfanos: borra registro Y archivos para liberar disco.
+  // GET /purga/resumen = simulacion (cuenta sin borrar). POST /purga { modo: todo|rotos|caducados }.
+  router.get('/purga/resumen', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.status(200).json({ ok: true, ...(await purgar({ modo: 'todo', simular: true, almacen, programador, colaSeries })) });
+    } catch (error) {
+      responder(res, next, error);
+    }
+  });
+
+  router.post('/purga', async (req, res, next) => {
+    try {
+      const modo = (req.body && req.body.modo) || 'todo';
+      res.status(200).json({ ok: true, ...(await purgar({ modo, simular: Boolean(req.body && req.body.simular), almacen, programador, colaSeries })) });
+    } catch (error) {
+      responder(res, next, error);
+    }
   });
 
   router.post('/restaurar', (req, res) => {

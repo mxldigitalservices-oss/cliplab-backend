@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -40,6 +41,9 @@ const post = (ruta, cuerpo, headers = JSON_H) => pedir(ruta, { method: 'POST', h
 
 function clipListo(extra = {}) {
   const c = store.encolar('https://youtu.be/xyz');
+  // El mp4 debe existir de verdad: las rutas de publicar/programar rechazan (409) clips cuyo archivo ya no esta en disco.
+  fsSync.mkdirSync(process.env.CLIPS_DIR, { recursive: true });
+  fsSync.writeFileSync(path.join(process.env.CLIPS_DIR, c.id + '.mp4'), 'video');
   store.completar(c.id, {
     url: '/clips/' + c.id + '.mp4',
     duracion: 42,

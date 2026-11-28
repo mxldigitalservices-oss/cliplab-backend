@@ -148,6 +148,21 @@ export function encolarVideo(url, opcionesBase = {}, archivo = null) {
   return solicitar('/api/panel/encolar', { metodo: 'POST', formulario, timeoutMs: TIMEOUT_SUBIDA_MS });
 }
 
+/** Clips que se pueden publicar: SOLO con el mp4 real en disco (>0 bytes) y no caducados. Devuelve { clips, ocultos }. */
+export function obtenerClipsPublicables(signal) {
+  return solicitar('/api/clips/publicables', { signal });
+}
+
+/** Simulacion de la purga: cuantos clips rotos / caducados / archivos huerfanos hay y cuanto espacio liberaria. */
+export function resumenPurga() {
+  return solicitar('/api/panel/limpieza/purga/resumen');
+}
+
+/** Purga clips rotos, caducados y archivos huerfanos (borra registro y archivos). modo: todo | rotos | caducados. */
+export function purgarClips(modo = 'todo') {
+  return solicitar('/api/panel/limpieza/purga', { metodo: 'POST', cuerpo: { modo }, timeoutMs: 60000 });
+}
+
 export function obtenerIncidencia(id, signal) {
   return solicitar('/api/panel/incidencias/' + encodeURIComponent(id), { signal });
 }

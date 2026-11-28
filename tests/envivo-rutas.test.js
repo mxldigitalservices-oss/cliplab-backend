@@ -108,6 +108,9 @@ test('En Vivo: la tanda envia como maximo N listos (los mas viejos primero) y no
 });
 
 test('Limpieza: descargado marca, archiva solo si se pide y /estado deja de enviar el clip', async () => {
+  const { config } = await import('../src/config/index.js');
+  await fs.mkdir(config.clipsDir, { recursive: true });
+  await fs.writeFile(path.join(config.clipsDir, 'z.mp4'), 'video');   // el panel solo lista clips cuyo mp4 existe en disco
   const id = sembrarClip({ estado: 'listo', url: '/clips/z.mp4' });
   const app = createApp();
   const servidor = app.listen(0, '127.0.0.1');

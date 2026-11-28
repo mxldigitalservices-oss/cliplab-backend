@@ -10,6 +10,7 @@ import { config } from "../config/index.js";
 import { requireMasterKey } from "../middleware/auth.js";
 import { diagnosticar } from "../engine/diagnostico.js";
 import { diagnosticarPublicacion } from "../engine/diagnostico-publicacion.js";
+import { estadoArchivo, listarPublicables } from "../limpieza-clips.js";
 
 const TOPE_POR_HORA = Number(process.env.PUBLICADOR_TOPE_HORA) || 2;
 
@@ -81,6 +82,17 @@ function clipDelStore(clipId, body = {}) {
     gancho: retoques.gancho ?? f.gancho?.frase ?? undefined,
     rutaVideo: path.join(config.clipsDir, path.basename(guardado.url)),
   };
+}
+
+// Antes de publicar/programar se comprueba que el mp4 SIGA en disco (y no este vacio): tras un reinicio el registro puede sobrevivir sin el archivo.
+async function exigirArchivo(clip) {
+  const a = await estadoArchivo(clip);
+  if (a.estado === "no_existe" || a.estado === "vacio") {
+    throw new ErrorServicio(
+      `El video del clip ${clip.id} ya no está en el servidor (${a.estado === "vacio" ? "el archivo está vacío" : "se perdió tras un reinicio o por antigüedad"}). Vuelve a generarlo o usa "Purgar clips rotos".`,
+      409
+    );
+  }
 }
 
 async function invalidarCache(clipId) {
@@ -207,6 +219,16 @@ router.post(
   })
 );
 
+// Clips que el selector del publicador puede ofrecer: solo con archivo real en disco (>0 bytes) y no caducados.
+router.get(
+  "/api/clips/publicables",
+  ah(async (req, res) => {
+    const r = await listarPublicables({});
+    res.set("Cache-Control", "no-store");
+    res.status(200).json({ ok: true, ...r });
+  })
+);
+
 router.get(
   "/api/programador/cola",
   ah(async (req, res) => {
@@ -240,6 +262,7 @@ router.post(
     const clipId = idDe(req.params.id, "id de clip");
     const redes = redesDeBody(req.body);
     const clip = clipDelStore(clipId, req.body);
+    await exigirArchivo(clip);
     const resultados = [];
 
     for (const red of redes) {
@@ -272,6 +295,7 @@ router.post(
     const redes = redesDeBody(req.body);
     const fecha = fechaDeBody(req.body);
     const clip = clipDelStore(clipId, req.body);
+    await exigirArchivo(clip);
     await programador.cargar();   // sin esto, encolar corría sin almacén: "Cannot read properties of null (reading 'tipo')"
 
     const resultados = [];

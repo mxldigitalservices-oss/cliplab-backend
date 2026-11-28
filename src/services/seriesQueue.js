@@ -48,6 +48,7 @@ export function crearColaSeries(o = {}) {
   let temporizador = null;
 
   async function guardar() {
+    podarTerminados();   // el historial de la cola no crece sin limite
     try {
       await fs.mkdir(path.dirname(rutaJson), { recursive: true });
       const tmp = rutaJson + '.' + process.pid + '.tmp';
@@ -217,6 +218,19 @@ export function crearColaSeries(o = {}) {
     return { ...it, rutaVideo: undefined };
   }
 
+  /** Ids de clip con una publicacion pendiente (la purga de clips no debe borrarlos). */
+  function clipIdsPendientes() {
+    return new Set(datos.items.filter(pendiente).map((it) => it.clipId).filter(Boolean));
+  }
+
+  /** Quita de la cola las partes ya publicadas o canceladas con mas de `dias` dias (las fallidas se conservan para reintentar). */
+  function podarTerminados(dias = Number(env.SERIES_HISTORIAL_DIAS) || 14) {
+    const corte = ahora() - dias * 24 * 60 * MIN;
+    const antes = datos.items.length;
+    datos.items = datos.items.filter((it) => !((it.estado === 'published' || it.estado === 'cancelled') && Date.parse(it.actualizadoEn || it.creadoEn) < corte));
+    return antes - datos.items.length;
+  }
+
   /** Nombres de archivo en /clips que aun se van a publicar (el barrido de temporales no debe borrarlos). */
   function rutasPendientes() {
     return new Set(datos.items.filter(pendiente).map((it) => path.basename(it.rutaVideo || '')).filter(Boolean));
@@ -231,7 +245,7 @@ export function crearColaSeries(o = {}) {
   }
   function detener() { clearInterval(temporizador); temporizador = null; }
 
-  return { encolarSerie, tick, listar, estado, cancelarSerie, reintentar, rutasPendientes, iniciar, detener, cargar };
+  return { encolarSerie, tick, listar, estado, cancelarSerie, reintentar, rutasPendientes, clipIdsPendientes, podarTerminados, iniciar, detener, cargar };
 }
 
 export const colaSeries = crearColaSeries();

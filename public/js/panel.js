@@ -28,7 +28,7 @@ setTimeout(() => {
 }, 4000);
 
 import { montarPublicador } from "./publicador-ui.js";
-import { obtenerEstado, encolarVideo, obtenerIncidencia, guardarCookiesRed, quitarCookiesRed, leerLlave, guardarLlave } from './api.js';
+import { obtenerEstado, encolarVideo, obtenerIncidencia, guardarCookiesRed, quitarCookiesRed, leerLlave, guardarLlave, obtenerClipsPublicables, resumenPurga, purgarClips } from './api.js';
 import * as V from './views.js';
 import * as F from './flujo.js';
 
@@ -493,69 +493,88 @@ iniciar();
 
 const __pubCont = document.getElementById("panel-publicador-ui");
 if (__pubCont) {
+  // Selector de clip del publicador. Solo lista clips cuyo mp4 EXISTE en disco (>0 bytes) y no caducaron: lo verifica el servidor
+  // en cada consulta (GET /api/clips/publicables). Los clips rotos o viejos se quitan con el boton "Purgar".
   const __barraClip = document.createElement("div");
   __barraClip.style.cssText = "margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#16161d;border:1px solid #2b2b38;border-radius:12px;padding:12px 16px;max-width:980px;color:#e8e8ee;font-family:system-ui,sans-serif;";
-  __barraClip.innerHTML = "<label for=\"sel-clip-pub\" style=\"font-size:13px;color:#a9a9bd;font-weight:600;\">Clip listo a publicar:</label><select id=\"sel-clip-pub\" style=\"flex:1;min-width:240px;background:#1f1f2b;border:1px solid #3a3a4d;color:#e8e8ee;border-radius:8px;padding:9px 10px;\"><option value=\"\">Cargando clips...</option></select>";
+  __barraClip.innerHTML = '<label for="sel-clip-pub" style="font-size:13px;color:#a9a9bd;font-weight:600;">Clip listo a publicar:</label>'
+    + '<select id="sel-clip-pub" style="flex:1;min-width:240px;background:#1f1f2b;border:1px solid #3a3a4d;color:#e8e8ee;border-radius:8px;padding:9px 10px;"><option value="">Cargando clips...</option></select>'
+    + '<button id="btn-purgar-clips" type="button" title="Borra los clips sin archivo, caducados y archivos sueltos para liberar disco" style="background:#444;color:#fff;border:0;border-radius:8px;padding:9px 12px;font-weight:700;cursor:pointer;">Purgar rotos/caducados</button>'
+    + '<div id="pub-clips-aviso" style="flex-basis:100%;font-size:12px;color:#a9a9bd;min-height:15px;"></div>';
   __pubCont.parentNode.insertBefore(__barraClip, __pubCont);
   const __selClip = document.getElementById("sel-clip-pub");
+  const __btnPurgar = document.getElementById("btn-purgar-clips");
+  const __avisoClips = document.getElementById("pub-clips-aviso");
+  const __clipsPorId = new Map();
 
-  function __extraerClipsDeObjeto(obj) {
-    if (!obj || typeof obj !== "object") return [];
-    const candidatos = [
-      obj.clips,
-      obj.items,
-      obj.estado && obj.estado.clips,
-      obj.datos && obj.datos.clips,
-      obj.data && obj.data.clips,
-    ];
-    for (const arr of candidatos) {
-      if (Array.isArray(arr) && arr.length) return arr;
-    }
-    return [];
-  }
+  const __esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const __mb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
+  const __hace = (iso) => {
+    const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    if (!Number.isFinite(min) || min < 0) return "";
+    return min < 60 ? "hace " + Math.max(1, min) + " min" : min < 1440 ? "hace " + Math.round(min / 60) + " h" : "hace " + Math.round(min / 1440) + " d";
+  };
 
-  function __extraerClipsDelDom() {
-    const nodos = [...document.querySelectorAll("[data-clip-id], [data-id]")];
-    return nodos
-      .map((el) => {
-        const id = el.getAttribute("data-clip-id") || el.getAttribute("data-id") || "";
-        const tit = (el.querySelector("h3, h4, .titulo, .clip-titulo")?.textContent || id).trim();
-        return id ? { id, titulo: tit } : null;
-      })
-      .filter(Boolean);
-  }
-
-  // Clips listos (o ya publicados en otra red) tomados del estado del panel, con la llave maestra. Nada queda preseleccionado.
   async function __cargarClipsPublicador() {
+    let datos = null;
     try {
-      let lista = [];
-      try {
-        const d = await obtenerEstado();
-        lista = (Array.isArray(d && d.clips) ? d.clips : []).filter((c) => c && c.id && (c.estado === 'listo' || c.estado === 'publicado') && c.url);
-      } catch { /* sin llave o sin conexión: el aviso general del panel ya lo informa */ }
+      datos = await obtenerClipsPublicables();
+    } catch (error) {
+      __avisoClips.textContent = error && error.requiereLlave ? "Pon la llave maestra para ver los clips." : "";
+      return;   // sin llave o sin conexion: el aviso general del panel ya lo informa; se conserva la lista anterior
+    }
+    const lista = Array.isArray(datos.clips) ? datos.clips : [];
+    const actual = __selClip.value;
+    __clipsPorId.clear();
+    for (const c of lista) __clipsPorId.set(c.id, c);
 
-      const actual = __selClip.value;
-      if (!lista.length) {
-        __selClip.innerHTML = "<option value=\"\">No hay clips listos todavía</option>";
-        window.__CLIP_SELECCIONADO_ID__ = "";
-        if (__pubInst) __pubInst.refrescarBotones();
-        return;
-      }
-      const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-      __selClip.innerHTML = "<option value=\"\">— Elige un clip —</option>" + lista
-        .map((c) => {
-          const tit = String((c.ficha && c.ficha.titulo) || (c.marketing && c.marketing.titulo) || c.titulo || c.id).slice(0, 75);
-          return "<option value=\"" + esc(c.id) + "\">" + esc(tit) + " (" + esc(c.id) + ")</option>";
-        })
-        .join("");
-      if (actual && [...__selClip.options].some((o) => o.value === actual)) __selClip.value = actual;   // conserva la selección del usuario
-      window.__CLIP_SELECCIONADO_ID__ = __selClip.value;
+    const ocultos = (datos.ocultos && (datos.ocultos.sinArchivo + datos.ocultos.caducados)) || 0;
+    __avisoClips.textContent = ocultos
+      ? ocultos + " clip(s) oculto(s) por no tener archivo en el servidor o estar caducados. Pulsa \"Purgar rotos/caducados\" para borrarlos y liberar espacio."
+      : "";
+
+    if (!lista.length) {
+      __selClip.innerHTML = '<option value="">No hay clips listos con archivo disponible</option>';
+      window.__CLIP_SELECCIONADO_ID__ = "";
       if (__pubInst) __pubInst.refrescarBotones();
-    } catch {}
+      return;
+    }
+    __selClip.innerHTML = '<option value="">— Elige un clip (' + lista.length + ') —</option>' + lista.map((c) => {
+      const partes = [c.serie ? "Parte " + c.serie.parte + "/" + c.serie.total + " · " : "", String(c.titulo).slice(0, 60), c.duracion ? " · " + Math.round(c.duracion) + " s" : "", " · " + __mb(c.bytes), c.creadoEn ? " · " + __hace(c.creadoEn) : "",
+        c.enRedes && c.enRedes.instagram ? " · ya en Instagram" : "", c.enRedes && c.enRedes.facebook ? " · ya en Facebook" : ""];
+      return '<option value="' + __esc(c.id) + '">' + __esc(partes.join("")) + "</option>";
+    }).join("");
+    if (actual && [...__selClip.options].some((o) => o.value === actual)) __selClip.value = actual;   // conserva la seleccion del usuario
+    window.__CLIP_SELECCIONADO_ID__ = __selClip.value;
+    if (__pubInst) __pubInst.refrescarBotones();
   }
+
+  __btnPurgar.addEventListener("click", async () => {
+    __btnPurgar.disabled = true;
+    try {
+      const previo = await resumenPurga();
+      const total = (previo.rotos || 0) + (previo.caducados || 0) + (previo.huerfanos || 0);
+      if (!total) { __avisoClips.textContent = "Nada que purgar: no hay clips rotos, caducados ni archivos sueltos."; return; }
+      const texto = "Se borrarán del servidor (registro y archivos):\n"
+        + "• " + (previo.rotos || 0) + " clip(s) sin archivo o de 0 bytes\n"
+        + "• " + (previo.caducados || 0) + " clip(s) caducados\n"
+        + "• " + (previo.huerfanos || 0) + " archivo(s) sin registro\n"
+        + "Espacio a liberar: " + __mb(previo.bytesLiberados || 0) + "\n\nLos clips con una publicación pendiente NO se tocan. ¿Continuar?";
+      if (!window.confirm(texto)) return;
+      const r = await purgarClips("todo");
+      __avisoClips.textContent = "Purga hecha: " + r.registrosEliminados + " registro(s) y " + r.archivosBorrados + " archivo(s) borrados, " + __mb(r.bytesLiberados || 0) + " liberados." + (r.aviso ? " " + r.aviso : "");
+      await __cargarClipsPublicador();
+      if (typeof sondearYa === "function") sondearYa();
+    } catch (error) {
+      __avisoClips.textContent = "No se pudo purgar: " + (error && error.message ? error.message : "error");
+    } finally {
+      __btnPurgar.disabled = false;
+    }
+  });
 
   var __pubInst = montarPublicador(__pubCont, {
     obtenerClipId: () => __selClip.value || window.__CLIP_SELECCIONADO_ID__ || "",
+    infoClip: (id) => __clipsPorId.get(id) || null,
     intervaloMs: 5000,
   });
 
@@ -567,7 +586,7 @@ if (__pubCont) {
   __cargarClipsPublicador();
   setInterval(() => { if (!document.hidden) __cargarClipsPublicador(); }, 15000);
   document.addEventListener("click", (ev) => {
-    const t = ev.target.closest("[data-vista=\"publicador\"], [data-vista=\"clips\"], [data-vista=\"resumen\"]");
+    const t = ev.target.closest('[data-vista="publicador"], [data-vista="clips"], [data-vista="resumen"]');
     if (t) {
       setTimeout(__cargarClipsPublicador, 250);
       if (__pubInst) __pubInst.actualizar();

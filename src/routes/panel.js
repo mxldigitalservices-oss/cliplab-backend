@@ -1,3 +1,4 @@
+import { filtrarSnapshot } from '../limpieza-clips.js';
 import { Router } from 'express';
 import { config } from '../config/index.js';
 import { requireMasterKey } from '../middleware/auth.js';
@@ -20,9 +21,14 @@ function numeroOpcional(valor) {
   return Number.isFinite(numero) ? numero : NaN;
 }
 
-router.get('/estado', (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.status(200).json({ ok: true, ...store.snapshot() });
+router.get('/estado', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    // Los clips listo/publicado cuyo mp4 ya no existe en disco (reinicio, caida, purga) no viajan al panel.
+    res.status(200).json({ ok: true, ...(await filtrarSnapshot(store.snapshot())) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // stderr completo de una incidencia (el sondeo de /estado solo lleva un resumen).

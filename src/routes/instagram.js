@@ -25,10 +25,19 @@ const envolver = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch
 export function crearRouterConexiones({ sincronizador = sincronizadorMeta } = {}) {
   const router = Router();
   router.use(requireMasterKey);
+  // El panel consulta este estado cada pocos segundos: sin ?refrescar=1 se responde con la ultima verificacion si tiene menos de
+  // 5 min (no se llama a Meta en cada sondeo). ?refrescar=1 fuerza una verificacion real del token.
   router.get('/status', envolver(async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    const ultimo = typeof sincronizador.ultimo === 'function' ? sincronizador.ultimo() : null;
+    const edad = ultimo && ultimo.verificadoEn ? Date.now() - Date.parse(ultimo.verificadoEn) : Infinity;
+    const forzar = /^(1|true|si)$/i.test(String(req.query.refrescar ?? ''));
+    if (!forzar && ultimo && edad < 5 * 60 * 1000) {
+      res.status(200).json({ ...ultimo, cache: true, edadSeg: Math.round(edad / 1000) });
+      return;
+    }
     const estado = await sincronizador.sincronizar();
-    res.status(200).json(estado);
+    res.status(200).json({ ...estado, cache: false, edadSeg: 0 });
   }));
   // Ultimos videos/reels de la Pagina vistos por API. Sirve para comprobar si un Reel reenviado desde Instagram aparece aqui
   // ANTES de activar FB_VERIFICAR_REENVIO=on (si no aparece, la verificacion daria falsos negativos y duplicaria publicaciones).
