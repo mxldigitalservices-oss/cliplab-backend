@@ -78,7 +78,11 @@ export async function descargarVideo(url, directorio, opciones = {}) {
 
   await fs.mkdir(directorio, { recursive: true });
 
-  const argsDe = (estrategia, { conFormato = true } = {}) => {
+  const YT_PO_TOKEN = String(
+  process.env.YT_PO_TOKEN || process.env.YOUTUBE_PO_TOKEN || ''
+).trim();
+
+const argsDe = (estrategia, { conFormato = true } = {}) => {
     const args = [
       '--no-playlist',
       '--no-warnings',
@@ -88,7 +92,10 @@ export async function descargarVideo(url, directorio, opciones = {}) {
       '--socket-timeout', '20',
       '--retries', '3',
     ];
-    if (estrategia.clientes) args.push('--extractor-args', 'youtube:player_client=' + estrategia.clientes);
+    const ytParts = [];
+  if (estrategia.clientes) ytParts.push('player_client=' + estrategia.clientes);
+  if (YT_PO_TOKEN) ytParts.push('po_token=' + YT_PO_TOKEN);
+  if (ytParts.length) args.push('--extractor-args', 'youtube:' + ytParts.join(';'));
     if (config.ytdlpProxy) args.push('--proxy', config.ytdlpProxy);
     if (path.isAbsolute(config.ffmpegPath)) args.push('--ffmpeg-location', config.ffmpegPath);
     if (!conFormato) return args;
