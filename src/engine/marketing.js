@@ -379,6 +379,37 @@ export async function generarMarketingInteligente(entrada = {}, opciones = {}) {
   }
 }
 
+
+function evaluarConSumo(paquete = {}, resumenSumo = null) {
+  const enfoque = paquete?.enfoque || "general";
+  const porRed = resumenSumo?.porRed || {};
+  const porEnfoque = resumenSumo?.porEnfoque || {};
+  const statsEnfoque = porEnfoque[enfoque] || null;
+  const fbOk = Number(porRed?.facebook?.ok || 0);
+  const igOk = Number(porRed?.instagram?.ok || 0);
+
+  let redPreferida = enfoque === "noticia" ? "facebook" : "instagram";
+  let motivo = enfoque === "noticia"
+    ? "Enfoque noticioso: prioriza Facebook por contexto y debate."
+    : "Enfoque de ritmo/tendencia: buen encaje para gancho rapido en redes.";
+
+  if (statsEnfoque && statsEnfoque.total >= 2 && statsEnfoque.ok === 0) {
+    motivo = `El enfoque ${enfoque} registra publicaciones sin confirmar en el sumo; ajusta gancho o red antes de repetir.`;
+  } else if (enfoque !== "noticia" && fbOk > igOk + 2 && fbOk >= 3) {
+    redPreferida = "facebook";
+    motivo = "El sumo muestra mayor historial confirmado en Facebook; prioriza ahi primero.";
+  } else if (enfoque === "noticia" && igOk > fbOk + 2 && igOk >= 3) {
+    motivo = "Noticia con historial fuerte en Instagram; acompana con gancho visual corto.";
+  }
+
+  return {
+    redPreferida,
+    enfoque,
+    muestraEnfoque: statsEnfoque ? { total: statsEnfoque.total, ok: statsEnfoque.ok } : null,
+    motivo,
+  };
+}
+
 export function generarMarketing(entrada = {}) {
   // Con { clip, red|redes } -> copy adaptado por red (exige red explicita). Sin clip -> paquete base del curador/pipeline.
   if (entrada && typeof entrada === "object" && "clip" in entrada) {
