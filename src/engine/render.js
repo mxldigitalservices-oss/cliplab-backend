@@ -107,7 +107,7 @@ function construirFiltro({ modo, subtitulos, fontsDir, logo, cortes, imagen = ''
       const w = Math.round((ANCHO * zoom) / 2) * 2;
       const h = Math.round((ALTO * zoom) / 2) * 2;
       let video = '[0:v]trim=' + t + ',setpts=PTS-STARTPTS,';
-      if (c.sujeto && c.sujeto.split) {
+      if (false && c.sujeto && c.sujeto.split) {
         video += filtroSplit(i, c.sujeto, ANCHO, ALTO);
       } else if (modo === 'blur') {
         video += 'split=2[a' + i + '][b' + i + '];' +

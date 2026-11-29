@@ -539,7 +539,37 @@ export function crearGestorEnVivo(deps = {}) {
 
   // Cierra un bloque cuando hay `bloqueSeg` segundos NUEVOS de directo y la cola tiene sitio. Nunca espera a que termine
   // el procesamiento anterior: el grabador (ffmpeg -c copy) es otro proceso y sigue escribiendo mientras se renderiza.
-  async function cerrarBloque(s, o, completos) {
+  function cumpleConceptoBloque(s, o, realSeg) {
+  const rawConcepto = String(o?.concepto || process.env.ENVIVO_CONCEPTO || '').trim();
+  if (!rawConcepto) return Number(realSeg) > 0;
+
+  const terminos = rawConcepto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[,;|]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (!terminos.length) return Number(realSeg) > 0;
+
+  const textoFuente = [
+    s?.titulo,
+    s?.canal,
+    s?.videoId,
+    s?.ultimoAnalisis?.motivo,
+    s?.ultimoAnalisis?.tipo,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  return terminos.some((term) => textoFuente.includes(term));
+}
+
+async function cerrarBloque(s, o, completos) {
     if (s.marcando) return;
     const necesarios = Math.max(1, Math.ceil(o.bloqueSeg / o.segmentoSeg));
     const nuevos = completos.filter((n) => numeroSegmento(n) > s.ultimoBloqueSeg);
@@ -566,6 +596,15 @@ export function crearGestorEnVivo(deps = {}) {
       const nombre = 'En vivo ' + (s.titulo || s.videoId || '') + ' bloque ' + (s.bloquesEnviados + 1);
       const archivo = await d.validarVideo(ruta, nombre);
       const real = Number(archivo.duracion) || elegidos.length * o.segmentoSeg;
+      if (!cumpleConceptoBloque(s, o, real)) {
+        await fs.unlink(ruta).catch(() => {});
+        d.logger.info('En Vivo: bloque descartado por filtro de concepto', {
+          sesionId: s.id,
+          bloqueId,
+          segundos: Math.round(real),
+        });
+        return;
+      }
       const estilo = pedirEstilo(undefined);
       const clip = d.store.encolar('En vivo · ' + (s.titulo || s.videoId || 'transmisión') + ' · bloque ' + (s.bloquesEnviados + 1), {
         origen: 'archivo',

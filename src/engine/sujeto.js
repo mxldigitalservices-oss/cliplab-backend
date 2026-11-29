@@ -27,7 +27,7 @@ const run = promisify(execFile);
 const SCRIPT = fileURLToPath(new URL('../../scripts/sujeto.py', import.meta.url));
 const PYTHON = process.env.PYTHON_BIN || 'python3';
 const ACTIVO = process.env.FACE_TRACK !== 'off';
-const SPLIT = process.env.SPLIT_SCREEN !== 'off';
+const SPLIT = process.env.SPLIT_SCREEN === 'on';
 const FPS_MUESTREO = 4;
 const GRUPO_MAX = CAM.grupoMax;
 const num = (v, def) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : def);
