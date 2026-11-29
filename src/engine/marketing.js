@@ -1,5 +1,6 @@
 import { normalizarRedes, REDES, etiquetaRed, ErrorRed } from "../utils/plataformas.js";
 import { analizarBloque, analizarBloqueLocal } from "./cerebro-marketing.js";
+import { autodiagnostico } from "./autodiagnostico.js";
 
 function limpiarTexto(valor = "") {
   return String(valor ?? "")
