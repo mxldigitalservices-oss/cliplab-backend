@@ -10,6 +10,7 @@ import envivoRoutes from './envivo.js';
 import limpiezaRoutes from './limpieza.js';
 import { routerConexiones, routerPublicar } from './instagram.js';
 import seriesRoutes from './series.js';
+import youtubeRoutes from './youtube.js';
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use('/api/series', seriesRoutes);
 router.use('/api/panel', loteRoutes);
 router.use('/api/panel', panelRoutes);
 router.use(programadorRouter);
+router.use(youtubeRoutes);
 
 export default router;
