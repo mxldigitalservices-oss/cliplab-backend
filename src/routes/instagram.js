@@ -86,6 +86,7 @@ export function crearRouterPublicar({ api = cliente, almacen = store, limpiar = 
           plataformas: [...new Set([...(clip && clip.plataformas) || [], 'instagram'])],
           instagram: { mediaId: r.mediaId, permalink: r.permalink, publicadoEn: new Date().toISOString() },
         });
+        if (typeof almacen.archivar === 'function') almacen.archivar([spec.clipId]);
         await limpiar({ rutaVideo: spec.rutaVideo, almacen });
       }
     } catch (error) {

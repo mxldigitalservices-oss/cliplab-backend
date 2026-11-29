@@ -132,7 +132,7 @@ export function crearColaSeries(o = {}) {
         datos.ultimaPublicacion = fin;
         datos.publicaciones = [...datos.publicaciones.filter((t) => t > fin - 24 * 60 * MIN), fin];
         try {
-          almacen.actualizar(it.clipId, { estado: 'publicado', publicadoEn: iso(fin), instagram: { ...it.resultado, publicadoEn: iso(fin) }, plataformas: ['instagram'] });
+          almacen.actualizar(it.clipId, { estado: 'publicado', publicadoEn: iso(fin), instagram: { ...it.resultado, publicadoEn: iso(fin) }, plataformas: ['instagram'] }); if (typeof almacen.archivar === 'function') almacen.archivar([it.clipId]);
         } catch { /* el clip pudo archivarse */ }
         await limpiar({ rutaVideo: it.rutaVideo, almacen });
       } catch (error) {
