@@ -3,6 +3,8 @@ const BASE_URL = '';
 function getMasterKey() {
   return (
     window.__MASTER_KEY__ ||
+    localStorage.getItem('cliplab.masterKey') ||
+    sessionStorage.getItem('cliplab.masterKey') ||
     sessionStorage.getItem('cliplab_master_key') ||
     localStorage.getItem('cliplab_master_key') ||
     ''
@@ -12,7 +14,9 @@ function getMasterKey() {
 function setMasterKey(k) {
   const val = String(k || '').trim();
   if (val) {
+    localStorage.setItem('cliplab.masterKey', val);
     sessionStorage.setItem('cliplab_master_key', val);
+    localStorage.setItem('cliplab_master_key', val);
     window.__MASTER_KEY__ = val;
   }
 }
