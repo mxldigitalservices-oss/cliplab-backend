@@ -187,7 +187,7 @@ function opcionesBase() {
     // el grabador sigue guardando el siguiente.
     bloquesPorDefecto: /^(1|true|si|on)$/i.test(String(process.env.ENVIVO_BLOQUES || '')),
     bloqueSeg: Math.max(60, num('ENVIVO_BLOQUE_SEG', 360)),
-    bloqueClips: Math.max(1, Math.min(5, Math.floor(num('ENVIVO_BLOQUE_CLIPS', 3)))),
+    bloqueClips: Math.max(1, Math.min(8, Math.floor(num('ENVIVO_BLOQUE_CLIPS', 5)))),
   };
 }
 
