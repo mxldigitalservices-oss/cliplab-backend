@@ -52,6 +52,7 @@ export async function publicarReelInstagramMeta(clip, opts = {}) {
     video_url: videoUrl,
     caption,
     share_to_feed: String(shareToFeed),
+    ...(clip && clip.colaborador ? { collaborators: JSON.stringify([String(clip.colaborador).replace(/^@+/, '')]) } : {}),
     access_token: accessToken,
   });
 

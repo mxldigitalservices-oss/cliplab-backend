@@ -411,6 +411,8 @@ function iniciarCrear() {
       modo: select.value,
       cantidad: $('sel-cantidad').value,
       instruccion: $('input-instruccion').value,
+          tipo: ($('sel-modo-campana') && $('sel-modo-campana').value) || 'tendencia',
+          colaborador: ($('input-colaborador') && $('input-colaborador').value.trim().replace(/^@+/, '')) || null,
       estiloSubtitulos: estilos.value,
       archivo,
     });
@@ -431,6 +433,7 @@ function iniciarCrear() {
       $('input-url').value = '';
       $('input-archivo').value = '';
       $('input-instruccion').value = '';
+        if ($('input-colaborador')) $('input-colaborador').value = '';
       sincronizarOrigen();
       e.ayudas.mostrarAviso(
         entrada.cuerpo.instruccion

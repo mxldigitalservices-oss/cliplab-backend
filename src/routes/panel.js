@@ -110,7 +110,9 @@ router.post('/encolar', subida, async (req, res, next) => {
 
     const fuente = esArchivo ? origen.nombreOriginal || 'Archivo local' : parsed.toString();
     // Con rotacion el estilo concreto de cada clip se conoce cuando el pipeline planifica los cortes; mientras tanto va vacio.
-    const clip = store.encolar(fuente, { origen: origen.tipo, instruccion, estiloSubtitulos: estiloSubtitulos === AUTO ? null : estiloSubtitulos });
+    const clip = store.encolar(fuente, { origen: origen.tipo, instruccion,
+      tipo: tipoEnvio,
+      colaborador: colaboradorLimpio, estiloSubtitulos: estiloSubtitulos === AUTO ? null : estiloSubtitulos });
     if (ajustes) store.actualizar(clip.id, { ajustes });
     agregarTrabajo({
       id: clip.id,

@@ -63,6 +63,15 @@
         <label class="campo campo-ancho">Qué buscar (opcional)
           <input id="input-instruccion" type="text" maxlength="300" placeholder="Ej.: los momentos donde hablan de precios">
         </label>
+        <label class="campo">Tipo de envío
+          <select id="sel-modo-campana">
+            <option value="tendencia" selected>Tendencia (orgánico)</option>
+            <option value="colaboracion">Colaboración / Cliente</option>
+          </select>
+        </label>
+        <label class="campo">Colaborador (@usuario)
+          <input id="input-colaborador" type="text" maxlength="80" placeholder="Ej.: @negocio_cliente">
+        </label>
       </div>
       <p id="archivo-info" class="suave" hidden></p>
     </form>
