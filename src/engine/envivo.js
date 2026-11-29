@@ -185,7 +185,7 @@ function opcionesBase() {
     // Modo bloques: cada ENVIVO_BLOQUE_SEG (6 min) de directo se congela como un mp4 y entra a la cola como un video
     // normal en modo automatico (el curador elige hasta ENVIVO_BLOQUE_CLIPS cortes). Mientras se procesa un bloque,
     // el grabador sigue guardando el siguiente.
-    bloquesPorDefecto: /^(1|true|si|on)$/i.test(String(process.env.ENVIVO_BLOQUES || '')),
+    bloquesPorDefecto: (process.env.ENVIVO_BLOQUES || '').toLowerCase() !== 'off',
     bloqueSeg: Math.max(60, num('ENVIVO_BLOQUE_SEG', 360)),
     bloqueClips: Math.max(1, Math.min(8, Math.floor(num('ENVIVO_BLOQUE_CLIPS', 5)))),
   };
