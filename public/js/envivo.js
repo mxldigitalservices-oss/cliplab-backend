@@ -229,7 +229,7 @@ function montar() {
 
   $('ev-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    await conAviso(() => pedir('/api/panel/envivo/iniciar', 'POST', { url: $('ev-url').value.trim(), auto: $('ev-auto').checked }), 'Conectando con la transmisión…');
+    await conAviso(() => pedir('/api/panel/envivo/iniciar', 'POST', { url: $('ev-url').value.trim(), auto: $('ev-auto').checked, tipo: ($('sel-modo-campana') && $('sel-modo-campana').value) || 'tendencia', colaborador: ($('input-colaborador') && $('input-colaborador').value.trim().replace(/^@+/, '')) || null }), 'Conectando con la transmisión…');
   });
   $('ev-detener').addEventListener('click', () => conAviso(() => pedir('/api/panel/envivo/detener', 'POST', {}), 'Captura detenida'));
   $('ev-marcar').addEventListener('click', () => conAviso(() => pedir('/api/panel/envivo/marcar', 'POST', { segundos: Number($('ev-seg').value) }), 'Momento enviado a procesar'));

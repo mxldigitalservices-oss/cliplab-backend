@@ -367,7 +367,7 @@ export function crearGestorEnVivo(deps = {}) {
     }
   }
 
-  async function iniciar(url, { auto = false, cantidad, bloques } = {}) {
+  async function iniciar(url, { auto = false, cantidad, bloques, tipo = 'tendencia', colaborador = null } = {}) {
     if (sesion && ACTIVOS.includes(sesion.estado)) {
       throw new ErrorEnVivo('Ya hay una transmisión en captura. Deténla antes de iniciar otra.', 409);
     }
