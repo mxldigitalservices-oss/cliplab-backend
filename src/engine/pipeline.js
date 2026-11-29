@@ -355,6 +355,7 @@ async function procesarSegmento({ clipId, trabajo, video, segmento, indice, tota
       transcripcion,
       ficha,
       marketing,
+        redSugerida: marketing?.estrategiaSumo?.redPreferida || (marketing?.enfoque === 'noticia' ? 'facebook' : 'instagram'),
       copy: ficha ? ficha.descripcion : marketing ? marketing.descripcion + '\n\n' + marketing.hashtags.join(' ') : '',
       cta: marketing ? marketing.cta : '',
     });
