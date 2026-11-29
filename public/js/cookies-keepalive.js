@@ -6,7 +6,7 @@
   async function pingSesionCookies() {
     if (!sesionActivaEnPanel || document.hidden) return;
     try {
-      const resp = await fetch('/api/cookies/keepalive', {
+      const resp = await fetch('/api/panel/sesion/keepalive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

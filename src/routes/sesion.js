@@ -21,6 +21,12 @@ router.post('/', envolver(async (req, res) => {
   res.status(201).json({ ok: true, ...resultado });
 }));
 
+router.post('/keepalive', envolver(async (req, res) => {
+  verificarEnSegundoPlano('panel-keepalive');
+  const estado = await obtenerEstado();
+  res.status(202).json({ ok: true, keepalive: true, ...estado });
+}));
+
 router.post('/verificar', envolver(async (req, res) => {
   verificarEnSegundoPlano('manual');
   res.status(202).json({ ok: true, verificando: true });
