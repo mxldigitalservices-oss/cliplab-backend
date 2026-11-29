@@ -84,7 +84,7 @@ export function planificarSlots({ ahora, cantidad, ocupados = [], ejecuciones = 
   for (let i = 0; i < n; i++) {
     const futuros = usados.filter((t) => t >= ahora - cfg.gapMinMs);
     const ultimo = futuros.length ? futuros[futuros.length - 1] : null;
-    const gap = Math.round(cfg.gapMinMs + (cfg.gapMaxMs - cfg.gapMinMs) * Math.pow(azar(), 1.3));
+    const gap = Math.max(cfg.gapMinMs || 0, 30 * 60 * 1000);
     let t = ultimo === null ? ahora : Math.max(ahora, ultimo + gap);
     t = enVentana(t, cfg, azar);
 
