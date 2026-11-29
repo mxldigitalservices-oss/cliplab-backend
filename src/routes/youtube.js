@@ -24,6 +24,38 @@ function estaPublicadorActivo(req) {
   return true;
 }
 
+function extraerVideoId(url = '') {
+  const s = String(url || '');
+  const m1 = s.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+  if (m1) return m1[1];
+  const m2 = s.match(/youtu\.be\/([A-Za-z0-9_-]{6,})/);
+  return m2 ? m2[1] : null;
+}
+
+function normalizarTexto(s = '') {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function esDuplicadoEnStore(vid) {
+  const trabajos = typeof store.listar === 'function' ? store.listar() : [];
+  const vidId = vid?.id || extraerVideoId(vid?.url);
+  const vidUrlNorm = normalizarTexto(vid?.url);
+  const vidTitNorm = normalizarTexto(vid?.titulo);
+
+  return trabajos.some((t) => {
+    const tId = t?.videoId || extraerVideoId(t?.url);
+    if (vidId && tId && vidId === tId) return true;
+    if (vidUrlNorm && normalizarTexto(t?.url) === vidUrlNorm) return true;
+    if (vidTitNorm && vidTitNorm.length >= 18 && normalizarTexto(t?.titulo) === vidTitNorm) return true;
+    return false;
+  });
+}
+
 function obtenerSenalesRecientes(extra = []) {
   const trabajos = typeof store.listar === 'function' ? store.listar() : [];
   const delStore = trabajos.slice(0, 15).map((t) => ({
@@ -149,6 +181,10 @@ router.post(
 
     for (const vid of candidatos) {
       if (!vid?.url) continue;
+      if (esDuplicadoEnStore(vid)) {
+        omitidos.push({ url: vid.url, titulo: vid.titulo, motivo: 'Duplicado: ya existe en cola o historial' });
+        continue;
+      }
       if (cargaActual() >= config.maxQueue) {
         omitidos.push({ url: vid.url, titulo: vid.titulo, motivo: 'La cola esta llena' });
         continue;
