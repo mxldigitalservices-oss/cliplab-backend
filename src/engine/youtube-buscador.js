@@ -110,3 +110,116 @@ export async function buscarVideosRecientes({
 
   return resultados;
 }
+
+function extraerTerminos(textos = []) {
+  const conteo = new Map();
+  const stop = new Set([
+    'para', 'como', 'que', 'los', 'las', 'del', 'por', 'con', 'una', 'uno',
+    'hoy', 'mas', 'más', 'sin', 'sobre', 'desde', 'hasta', 'este', 'esta',
+    'estos', 'estas', 'en', 'el', 'la', 'de', 'y', 'a', 'un', 'al', 'se', 'lo',
+  ]);
+
+  for (const raw of textos) {
+    const tokens = String(raw || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9#\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !stop.has(t));
+
+    for (const tok of tokens) {
+      conteo.set(tok, (conteo.get(tok) || 0) + 1);
+    }
+  }
+
+  return [...conteo.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([palabra]) => palabra);
+}
+
+export async function triangularTendencias({
+  temas = ['noticias', 'politica', 'deportes'],
+  maxPorTema = 2,
+  horasAtras = 36,
+  publicacionesRecientes = [],
+  hashtagsBase = ['#NoticiasRD', '#RepublicaDominicana', '#TendenciaRD'],
+} = {}) {
+  const textosRed = publicacionesRecientes.flatMap((p) => [
+    p?.titulo,
+    p?.texto,
+    p?.caption,
+    ...(Array.isArray(p?.hashtags) ? p.hashtags : []),
+  ]);
+
+  const palabrasCalientes = extraerTerminos(textosRed);
+  const consultaGuiada = palabrasCalientes.slice(0, 4).join(' ');
+
+  const baseVideos = await buscarVideosRecientes({
+    temas,
+    maxPorTema,
+    horasAtras,
+  });
+
+  const guiadosVideos = consultaGuiada
+    ? await buscarVideosRecientes({
+        consulta: `${consultaGuiada} republica dominicana`,
+        maxPorTema: Math.max(2, Number(maxPorTema) || 2),
+        horasAtras,
+      })
+    : [];
+
+  const mapa = new Map();
+
+  for (const vid of [...baseVideos, ...guiadosVideos]) {
+    if (!vid?.id) continue;
+    const actual = mapa.get(vid.id);
+    if (!actual) {
+      mapa.set(vid.id, {
+        ...vid,
+        apariciones: 1,
+        score: 20,
+        coincidenciasRed: [],
+      });
+    } else {
+      actual.apariciones += 1;
+      actual.score += 30;
+    }
+  }
+
+  const candidatos = [...mapa.values()].map((item) => {
+    const tituloNorm = String(item.titulo || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const coincidencias = palabrasCalientes.filter(
+      (pal) => !pal.startsWith('#') && tituloNorm.includes(pal)
+    );
+
+    const score = item.score + coincidencias.length * 15;
+    const hashtagsSugeridos = [
+      ...new Set([
+        ...hashtagsBase,
+        ...coincidencias.map((c) => `#${c.replace(/[^a-z0-9]/gi, '')}`),
+      ]),
+    ].slice(0, 6);
+
+    return {
+      ...item,
+      score,
+      coincidenciasRed: coincidencias,
+      hashtagsSugeridos,
+    };
+  });
+
+  candidatos.sort((a, b) => b.score - a.score);
+
+  return {
+    palabrasCalientes,
+    totalCandidatos: candidatos.length,
+    ganador: candidatos[0] || null,
+    ranking: candidatos,
+  };
+}

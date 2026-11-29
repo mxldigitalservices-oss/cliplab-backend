@@ -3,7 +3,7 @@ import { config } from '../config/index.js';
 import { requireMasterKey } from '../middleware/auth.js';
 import { store } from '../storage/store.js';
 import { agregarTrabajo, cargaActual } from '../engine/cola.js';
-import { buscarVideosRecientes } from '../engine/youtube-buscador.js';
+import { buscarVideosRecientes, triangularTendencias } from '../engine/youtube-buscador.js';
 
 const router = Router();
 router.use('/api/youtube', requireMasterKey);
@@ -22,6 +22,15 @@ function estaPublicadorActivo(req) {
   if (body.publicadorActivo === false || body.pausarPublicador === true) return false;
   if (String(process.env.PUBLICADOR_PAUSADO || '').toLowerCase() === 'true') return false;
   return true;
+}
+
+function obtenerSenalesRecientes(extra = []) {
+  const trabajos = typeof store.listar === 'function' ? store.listar() : [];
+  const delStore = trabajos.slice(0, 15).map((t) => ({
+    titulo: t?.titulo || '',
+    texto: t?.instruccion || t?.descripcion || '',
+  }));
+  return [...delStore, ...extra];
 }
 
 router.get(
@@ -62,6 +71,31 @@ router.get(
   })
 );
 
+router.get(
+  '/api/youtube/triangular',
+  ah(async (req, res) => {
+    const temas = req.query.temas
+      ? String(req.query.temas).split(',').map((t) => t.trim()).filter(Boolean)
+      : ['noticias', 'politica', 'deportes'];
+
+    const extra = req.query.senales
+      ? String(req.query.senales).split(',').map((s) => ({ texto: s.trim() }))
+      : [];
+
+    const resultado = await triangularTendencias({
+      temas,
+      maxPorTema: req.query.max || 2,
+      horasAtras: req.query.horas || 36,
+      publicacionesRecientes: obtenerSenalesRecientes(extra),
+    });
+
+    res.json({
+      ok: true,
+      ...resultado,
+    });
+  })
+);
+
 router.post(
   '/api/youtube/alimentar',
   ah(async (req, res) => {
@@ -75,24 +109,55 @@ router.post(
       });
     }
 
-    const videos = await buscarVideosRecientes({
-      temas: req.body?.temas,
-      consulta: req.body?.q,
-      maxPorTema: req.body?.maxPorTema ?? 2,
-      horasAtras: req.body?.horasAtras ?? 36,
-    });
+    const usarTriangulacion = req.body?.triangular !== false;
+    const temas = req.body?.temas || ['noticias', 'politica', 'deportes'];
+    const maxPorTema = req.body?.maxPorTema ?? 2;
+    const horasAtras = req.body?.horasAtras ?? 36;
+    const limiteGanadores = Math.max(1, Number(req.body?.limite ?? 2));
 
-    const instruccion = req.body?.instruccion || null;
+    let candidatos = [];
+    let metaTriangulacion = null;
+
+    if (usarTriangulacion) {
+      const extra = Array.isArray(req.body?.senales)
+        ? req.body.senales.map((s) => (typeof s === 'string' ? { texto: s } : s))
+        : [];
+      const tri = await triangularTendencias({
+        temas,
+        maxPorTema,
+        horasAtras,
+        publicacionesRecientes: obtenerSenalesRecientes(extra),
+      });
+      candidatos = tri.ranking.slice(0, limiteGanadores);
+      metaTriangulacion = {
+        palabrasCalientes: tri.palabrasCalientes,
+        totalEvaluados: tri.totalCandidatos,
+      };
+    } else {
+      candidatos = await buscarVideosRecientes({
+        temas,
+        consulta: req.body?.q,
+        maxPorTema,
+        horasAtras,
+      });
+    }
+
+    const instruccionBase = req.body?.instruccion || null;
     const estilosSubtitulos = req.body?.estilosSubtitulos || 'auto';
     const encolados = [];
     const omitidos = [];
 
-    for (const vid of videos) {
+    for (const vid of candidatos) {
       if (!vid?.url) continue;
       if (cargaActual() >= config.maxQueue) {
         omitidos.push({ url: vid.url, titulo: vid.titulo, motivo: 'La cola esta llena' });
         continue;
       }
+
+      const tags = Array.isArray(vid.hashtagsSugeridos) && vid.hashtagsSugeridos.length
+        ? `Hashtags sugeridos: ${vid.hashtagsSugeridos.join(' ')}`
+        : '';
+      const instruccion = [instruccionBase, tags].filter(Boolean).join(' | ') || null;
 
       const nuevo = store.encolar(vid.url, {
         origen: 'url',
@@ -117,13 +182,17 @@ router.post(
         url: vid.url,
         titulo: vid.titulo,
         tema: vid.tema,
+        score: vid.score ?? null,
+        hashtagsSugeridos: vid.hashtagsSugeridos ?? [],
       });
     }
 
     res.status(encolados.length ? 201 : 200).json({
       ok: true,
       publicadorActivo: true,
-      encontrados: videos.length,
+      modoTriangulacion: usarTriangulacion,
+      triangulacion: metaTriangulacion,
+      encontrados: candidatos.length,
       encolados,
       omitidos,
     });
