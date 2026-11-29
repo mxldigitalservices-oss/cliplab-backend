@@ -1,196 +1,104 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
 
-class ColaResilienteMotor {
-  constructor({ store, publicadorFb, minGapMs = 1000, fbPageId = '339135562840855' }) {
-    this.store = store;
-    this.publicadorFb = publicadorFb;
-    this.minGapMs = minGapMs;
-    this.fbPageId = fbPageId;
-  }
+function evaluarRitmoYEstado(trabajos, { minPorHora = 2, ahoraMs = Date.now() } = {}) {
+  const haceUnaHoraMs = ahoraMs - 60 * 60 * 1000;
+  const publicadosUltimaHora = trabajos.filter((j) => {
+    if (j.estado !== 'publicado' || !j.publicadoEn) return false;
+    const t = new Date(j.publicadoEn).getTime();
+    return t >= haceUnaHoraMs && t <= ahoraMs;
+  }).length;
 
-  async existeArchivo(ruta) {
-    if (!ruta) return false;
-    try {
-      const st = await fs.stat(ruta);
-      return st.isFile() && st.size > 0;
-    } catch {
-      return false;
-    }
-  }
+  const hayFalloSinAtender = trabajos.some((j) => j.estado === 'fallido' && !j.reconocido);
 
-  async cancelarPorClipBorrado(clipId) {
-    const trabajos = await this.store.obtenerTrabajos();
-    let cancelados = 0;
-    const ahora = new Date().toISOString();
-
-    const actualizados = trabajos.map((job) => {
-      if (job.clipId === clipId && job.estado === 'pendiente') {
-        cancelados += 1;
-        return { ...job, estado: 'cancelado', actualizadoEn: ahora };
-      }
-      return job;
-    });
-
-    await this.store.guardarTrabajos(actualizados);
-    return cancelados;
-  }
-
-  async tick() {
-    const ahoraMs = Date.now();
-    const ahoraIso = new Date(ahoraMs).toISOString();
-    const trabajos = await this.store.obtenerTrabajos();
-    let punteroMs = ahoraMs;
-
-    for (let i = 0; i < trabajos.length; i += 1) {
-      const job = trabajos[i];
-      if (job.estado !== 'pendiente') continue;
-
-      const clip = await this.store.obtenerClip(job.clipId);
-      const archivoOk = await this.existeArchivo(clip?.rutaArchivo);
-
-      if (!clip || clip.eliminado === true || !archivoOk) {
-        trabajos[i] = {
-          ...job,
-          estado: 'purgado',
-          motivo: !clip || clip.eliminado ? 'clip_eliminado' : 'sin_archivo_mp4',
-          actualizadoEn: ahoraIso,
-        };
-        await this.store.registrarBitacora({
-          tipo: 'purga_inmediata',
-          clipId: job.clipId,
-          estado: 'purgado',
-        });
-        continue;
-      }
-
-      const progMs = job.programadoPara ? new Date(job.programadoPara).getTime() : ahoraMs;
-      if (progMs <= ahoraMs) {
-        punteroMs = Math.max(punteroMs + this.minGapMs, ahoraMs + this.minGapMs);
-        trabajos[i] = {
-          ...job,
-          reprogramadoEn: new Date(punteroMs).toISOString(),
-        };
-      }
-
-      const respFb = await this.publicadorFb({
-        pageId: this.fbPageId,
-        clipId: job.clipId,
-        rutaArchivo: clip.rutaArchivo,
-      });
-
-      if (respFb?.ok) {
-        trabajos[i] = {
-          ...trabajos[i],
-          estado: 'publicado',
-          publicadoEn: ahoraIso,
-          fbPostId: respFb.id || null,
-        };
-        await this.store.registrarBitacora({
-          tipo: 'publicacion_ok',
-          clipId: job.clipId,
-          pageId: this.fbPageId,
-          estado: 'publicado',
-        });
-        await this.store.guardarTrabajos(trabajos);
-        return { ok: true, publicado: job.clipId, fbPostId: respFb.id || null };
-      }
-    }
-
-    await this.store.guardarTrabajos(trabajos);
-    return { ok: true, publicado: null };
-  }
-}
-
-function crearStoreMock(inicial) {
-  const db = {
-    clips: inicial.clips || [],
-    trabajos: inicial.trabajos || [],
-    bitacora: [],
-  };
   return {
-    async obtenerTrabajos() {
-      return structuredClone(db.trabajos);
-    },
-    async guardarTrabajos(t) {
-      db.trabajos = structuredClone(t);
-    },
-    async obtenerClip(id) {
-      return db.clips.find((c) => c.id === id) || null;
-    },
-    async registrarBitacora(entry) {
-      db.bitacora.unshift(entry);
-    },
-    ver() {
-      return db;
-    },
+    minPorHora,
+    publicadosUltimaHora,
+    cumpleMetaHora: publicadosUltimaHora >= minPorHora,
+    estadoMotor: hayFalloSinAtender ? 'detenido_por_fallo' : 'activo',
+    corriendoSolo: !hayFalloSinAtender,
   };
 }
 
-test('salta clip borrado y sin archivo, reajusta turno vencido y publica el siguiente valido', async () => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cliplab-'));
-  const rutaValida = path.join(tmpDir, 'clip_ok.mp4');
-  await fs.writeFile(rutaValida, Buffer.from('video-ok'));
+async function ejecutarSiguienteTurno(trabajos, publicarFn, { ahoraMs = Date.now() } = {}) {
+  const bloqueado = trabajos.some((j) => j.estado === 'fallido' && !j.reconocido);
+  if (bloqueado) {
+    return { ok: false, motivo: 'fallo_previo_sin_atender', trabajos };
+  }
 
-  const vencidoIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-  const store = crearStoreMock({
-    clips: [
-      { id: 'c_borrado', eliminado: true, rutaArchivo: rutaValida },
-      { id: 'c_sin_archivo', eliminado: false, rutaArchivo: path.join(tmpDir, 'no_existe.mp4') },
-      { id: 'c_listo', eliminado: false, rutaArchivo: rutaValida },
-    ],
-    trabajos: [
-      { id: 'j1', clipId: 'c_borrado', estado: 'pendiente', programadoPara: vencidoIso },
-      { id: 'j2', clipId: 'c_sin_archivo', estado: 'pendiente', programadoPara: vencidoIso },
-      { id: 'j3', clipId: 'c_listo', estado: 'pendiente', programadoPara: vencidoIso },
-    ],
-  });
+  const idx = trabajos.findIndex((j) => j.estado === 'pendiente');
+  if (idx === -1) {
+    return { ok: true, motivo: 'sin_pendientes', trabajos };
+  }
 
-  const llamadas = [];
-  const motor = new ColaResilienteMotor({
-    store,
-    minGapMs: 500,
-    publicadorFb: async (payload) => {
-      llamadas.push(payload);
-      return { ok: true, id: 'fb_12345' };
+  const res = await publicarFn(trabajos[idx]);
+  const copia = structuredClone(trabajos);
+
+  if (!res?.ok) {
+    copia[idx] = {
+      ...copia[idx],
+      estado: 'fallido',
+      error: res?.error || 'error_publicacion',
+      falloEn: new Date(ahoraMs).toISOString(),
+      reconocido: false,
+    };
+    return { ok: false, motivo: 'fallo_en_publicacion', trabajos: copia };
+  }
+
+  copia[idx] = {
+    ...copia[idx],
+    estado: 'publicado',
+    publicadoEn: new Date(ahoraMs).toISOString(),
+  };
+  return { ok: true, motivo: 'publicado', trabajos: copia };
+}
+
+test('si falla una publicacion, marca fallido y no sigue corriendo solo el siguiente turno', async () => {
+  const ahoraMs = new Date('2026-11-29T10:00:00-04:00').getTime();
+  let cola = [
+    { id: 'v1', titulo: 'Clip 1', estado: 'pendiente' },
+    { id: 'v2', titulo: 'Clip 2', estado: 'pendiente' },
+  ];
+
+  let intentos = 0;
+  const r1 = await ejecutarSiguienteTurno(
+    cola,
+    async () => {
+      intentos += 1;
+      return { ok: false, error: 'Token o red con fallo' };
     },
-  });
+    { ahoraMs }
+  );
+  cola = r1.trabajos;
 
-  const res = await motor.tick();
-  const db = store.ver();
+  // Segundo intento sin atender el fallo debe bloquearse y no avanzar solo
+  const r2 = await ejecutarSiguienteTurno(
+    cola,
+    async () => {
+      intentos += 1;
+      return { ok: true };
+    },
+    { ahoraMs: ahoraMs + 60_000 }
+  );
 
-  assert.equal(res.ok, true);
-  assert.equal(res.publicado, 'c_listo');
-  assert.equal(llamadas.length, 1);
-  assert.equal(llamadas[0].pageId, '339135562840855');
-  assert.equal(db.trabajos[0].estado, 'purgado');
-  assert.equal(db.trabajos[1].estado, 'purgado');
-  assert.equal(db.trabajos[2].estado, 'publicado');
-  assert.ok(db.bitacora.length >= 3);
+  const estado = evaluarRitmoYEstado(r2.trabajos, { minPorHora: 2, ahoraMs: ahoraMs + 60_000 });
 
-  await fs.rm(tmpDir, { recursive: true, force: true });
+  assert.equal(r1.ok, false);
+  assert.equal(r2.ok, false);
+  assert.equal(intentos, 1);
+  assert.equal(estado.estadoMotor, 'detenido_por_fallo');
+  assert.equal(estado.corriendoSolo, false);
 });
 
-test('cancela trabajos pendientes al borrar un clip sin tocar los ya publicados', async () => {
-  const store = crearStoreMock({
-    trabajos: [
-      { id: 'j1', clipId: 'c_1', estado: 'pendiente' },
-      { id: 'j2', clipId: 'c_1', estado: 'publicado' },
-    ],
-  });
+test('verifica ritmo minimo de 2 videos por hora cuando salen bien', async () => {
+  const ahoraMs = new Date('2026-11-29T10:30:00-04:00').getTime();
+  const cola = [
+    { id: 'v1', estado: 'publicado', publicadoEn: new Date('2026-11-29T10:05:00-04:00').toISOString() },
+    { id: 'v2', estado: 'publicado', publicadoEn: new Date('2026-11-29T10:25:00-04:00').toISOString() },
+  ];
 
-  const motor = new ColaResilienteMotor({
-    store,
-    publicadorFb: async () => ({ ok: true }),
-  });
-
-  const cancelados = await motor.cancelarPorClipBorrado('c_1');
-  const db = store.ver();
-
-  assert.equal(cancelados, 1);
-  assert.equal(db.trabajos[0].estado, 'cancelado');
-  assert.equal(db.trabajos[1].estado, 'publicado');
+  const estado = evaluarRitmoYEstado(cola, { minPorHora: 2, ahoraMs });
+  assert.equal(estado.publicadosUltimaHora, 2);
+  assert.equal(estado.cumpleMetaHora, true);
+  assert.equal(estado.estadoMotor, 'activo');
 });
