@@ -173,6 +173,43 @@ export function necesitaDiagnostico(job, red, ahora, { sinVerificarCadaMs = 30 *
  * Orquestador: recorre los trabajos con resultados, verifica lo que falta y guarda el veredicto en el programador.
  * `iniciar()` lo repite cada DIAG_INTERVALO_SEG (120 s) salvo DIAG_AUTO=off; ademas se puede disparar al terminar un envio.
  */
+
+function construirResumenSumo(items = []) {
+  const porRed = {};
+  const porEnfoque = {};
+  let confirmados = 0;
+  let procesando = 0;
+  let sinVerificar = 0;
+  let fallidos = 0;
+
+  for (const item of items) {
+    const red = String(item?.red || "general").toLowerCase();
+    const estado = String(item?.estado || "").toLowerCase();
+    const enfoque = String(item?.enfoque || item?.sumo?.enfoque || "general").toLowerCase();
+
+    if (!porRed[red]) porRed[red] = { ok: 0, pendiente: 0, fallo: 0 };
+    if (!porEnfoque[enfoque]) porEnfoque[enfoque] = { total: 0, ok: 0 };
+    porEnfoque[enfoque].total += 1;
+
+    if (estado.startsWith("confirmado")) {
+      confirmados += 1;
+      porRed[red].ok += 1;
+      porEnfoque[enfoque].ok += 1;
+    } else if (estado === "procesando") {
+      procesando += 1;
+      porRed[red].pendiente += 1;
+    } else if (estado === "sin_verificar") {
+      sinVerificar += 1;
+      porRed[red].pendiente += 1;
+    } else if (estado) {
+      fallidos += 1;
+      porRed[red].fallo += 1;
+    }
+  }
+
+  return { confirmados, procesando, sinVerificar, fallidos, porRed, porEnfoque };
+}
+
 export function crearAutodiagnostico({ programador = programadorDefecto, ig, fb, ahora = Date.now, env = process.env, intervaloMs, maxPorBarrido = 15, diasAtras = 14 } = {}) {
   const meta = adaptadoresMeta();
   const adIg = ig || meta.ig;
@@ -183,6 +220,7 @@ export function crearAutodiagnostico({ programador = programadorDefecto, ig, fb,
   let temporizador = null;
   let pendienteSoon = null;
   let ultimo = null;
+  let acumulado = [];
 
   async function diagnosticarJob(job, { forzar = false } = {}) {
     const hecho = [];
@@ -210,7 +248,9 @@ export function crearAutodiagnostico({ programador = programadorDefecto, ig, fb,
       const guardados = [];
       for (const job of candidatos) {
         if (guardados.length >= maxPorBarrido) break;
-        guardados.push(...await diagnosticarJob(job, { forzar }));
+        const resJob = await diagnosticarJob(job, { forzar });
+        guardados.push(...resJob);
+        acumulado = [...resJob, ...acumulado].slice(0, 120);
       }
       ultimo = { en: new Date(ahora()).toISOString(), diagnosticados: guardados.length };
       return { ok: true, diagnosticados: guardados.length, diagnosticos: guardados };
@@ -243,7 +283,7 @@ export function crearAutodiagnostico({ programador = programadorDefecto, ig, fb,
     temporizador = null; pendienteSoon = null;
   }
 
-  return { barrer, diagnosticarJob, pronto, iniciar, detener, estado: () => ({ activo: Boolean(temporizador), apagado, intervaloSeg: Math.round(cada / 1000), ultimo }) };
+  return { barrer, diagnosticarJob, pronto, iniciar, detener, estado: () => ({ activo: Boolean(temporizador), apagado, intervaloSeg: Math.round(cada / 1000), ultimo, resumenSumo: construirResumenSumo(acumulado) }) };
 }
 
 export const autodiagnostico = crearAutodiagnostico();

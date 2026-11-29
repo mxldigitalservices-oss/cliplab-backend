@@ -35,6 +35,65 @@ function extraerPuntosClave(texto = "", maximo = 3) {
   return puntos;
 }
 
+
+function detectarEnfoqueClip(ctx = {}) {
+  const texto = `${ctx.tituloBase || ""} ${ctx.instruccion || ""} ${ctx.transcripcion || ""} ${ctx.descripcionBase || ""}`.toLowerCase();
+  if (/\b(noticia|noticias|urgente|reporte|informan|denuncian|gobierno|ley|tribunal|policia|econom[ií]a|elecciones|suceso)\b/.test(texto)) {
+    return "noticia";
+  }
+  if (/\b(pelota|b[eé]isbol|f[uú]tbol|baloncesto|gol|jonr[oó]n|liga|partido|torneo|selecci[oó]n|deporte|deportes)\b/.test(texto)) {
+    return "deportes";
+  }
+  if (/\b(viral|tendencia|trend|secreto|truco|nadie te cuenta|pol[eé]mica|debate|reacci[oó]n|momento)\b/.test(texto)) {
+    return "tendencia";
+  }
+  return "general";
+}
+
+function construirEvaluacionRed(enfoque, red) {
+  if (enfoque === "noticia") {
+    return red === "facebook"
+      ? { idoneidad: "alta", alerta: null, recomendacion: "Enfoque noticioso fuerte para Facebook y debate." }
+      : {
+          idoneidad: "media",
+          alerta: "Noticia pura: suele rendir mas en Facebook que en Instagram si no tiene gancho visual o tendencia.",
+          recomendacion: "Prioriza noticia en Facebook y dale gancho de tendencia/resumen rapido en Instagram.",
+        };
+  }
+  if (enfoque === "deportes" || enfoque === "tendencia") {
+    return {
+      idoneidad: "alta",
+      alerta: null,
+      recomendacion: "Buen pulso de ritmo y alcance para Instagram y Facebook.",
+    };
+  }
+  return {
+    idoneidad: "media",
+    alerta: null,
+    recomendacion: "Ajusta el titulo y el primer segundo del clip para conectar con la audiencia de cada red.",
+  };
+}
+
+function enriquecerConSumoYRed(paquete = {}, entrada = {}) {
+  const enfoque = detectarEnfoqueClip({
+    tituloBase: entrada?.tituloVideo || entrada?.titulo || paquete?.titulo || "",
+    instruccion: entrada?.instruccion || "",
+    transcripcion: entrada?.transcripcion || "",
+    descripcionBase: entrada?.descripcion || paquete?.descripcion || "",
+  });
+  const evaluacionRed = {
+    facebook: construirEvaluacionRed(enfoque, "facebook"),
+    instagram: construirEvaluacionRed(enfoque, "instagram"),
+  };
+  const sumo = {
+    enfoque,
+    nicho: paquete?.nicho || "general",
+    titulo: paquete?.titulo || "",
+    gancho: paquete?.cerebro?.gancho || paquete?.titulo || "",
+  };
+  return { ...paquete, enfoque, evaluacionRed, sumo };
+}
+
 export function construirContextoClip(clip = {}) {
   const tituloBase = limpiarTexto(
     clip.titulo ?? clip.title ?? clip.nombre ?? clip.tema ?? "Clip sin título"
@@ -300,7 +359,7 @@ function resumenCerebro(analizar, transcripcion) {
  * gancho, titulo, copy y CTA. Si Ollama no responde devuelve exactamente el paquete base con el cerebro heuristico.
  */
 export async function generarMarketingInteligente(entrada = {}, opciones = {}) {
-  const base = generarMarketingBase(entrada);
+  const base = enriquecerConSumoYRed(generarMarketingBase(entrada), entrada);
   try {
     const a = await analizarBloque(
       { texto: entrada.transcripcion || "", duracion: entrada.duracion, instruccion: entrada.instruccion, tituloVideo: limpiarTexto(entrada.tituloVideo) },
