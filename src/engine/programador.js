@@ -10,7 +10,14 @@
 //    aleatorio (1..3 envios o dia inactivo), esperas irregulares entre ejecuciones y ejecucion estrictamente secuencial.
 //  - Un fallo transitorio reprograma SOLO ese trabajo con backoff exponencial + jitter; los demas siguen su curso.
 //    En un reintento solo se publica en las plataformas que aun no salieron bien (no se duplica).
-// Nada aqui toca pipeline.js, upload.js ni la rotacion.
+//  - Cola siempre sana: en CADA ciclo se purgan los trabajos cuyo clip ya no existe en el registro o cuyo mp4 ya no esta en el
+//    volumen/disco (status 'cancelled' + purgado:true, tambien en MongoDB, con su fila en la bitacora) y en el mismo ciclo se
+//    sigue con el siguiente clip valido. Un trabajo roto NUNCA gasta cupo, ritmo ni turno.
+//  - Turnos vencidos: si un pendiente lleva mas de PROG_VENCIDO_TOLERANCIA_MIN con su hora pasada y hoy no puede salir (dia
+//    inactivo, cupo diario o fuera de horario) se replanifica al primer hueco valido (planificarHuecos), sin romper topes.
+//    Al purgar o borrar clips se cierran los huecos que dejan los turnos automaticos.
+//  - cancelarDeClip(clipId): al borrar un clip se cancelan sus turnos pendientes y se recalcula la cola.
+// Nada aqui toca upload.js ni la rotacion.
 // ---------------------------------------------------------------------------
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -22,7 +29,7 @@ import { resolverMongo, mascararUri } from '../config/mongo.js';
 import { limpiarClipPublicado } from '../utils/tmpCleaner.js';
 import {
   planificarSlots, codigoDeterminista, normalizarCodigo, registrarPublicacion, plataformasPendientes,
-  podarCodigos, estaCaducada, nuevoCodigoPublicacion,
+  podarCodigos, estaCaducada, nuevoCodigoPublicacion, planificarHuecos,
 } from './asistente-marketing.js';
 
 export const PLATAFORMAS = ['tiktok', 'instagram', 'facebook'];
@@ -62,10 +69,19 @@ export function leerConfigProgramador(env = process.env) {
     maxIntentos: num(env.PROG_MAX_INTENTOS, 4),
     backoffBaseMs: num(env.PROG_BACKOFF_BASE_SEG, 120) * 1000,
     backoffMaxMs: num(env.PROG_BACKOFF_MAX_MIN, 60) * MIN,
-    timeoutMs: num(env.PROG_TIMEOUT_PUBLICACION_MIN, 10) * MIN,
+    // 20 min por defecto: Instagram + Facebook (Graph API) esperan hasta ~10 min cada uno; con 10 el temporizador cortaba una
+    // publicacion que Meta ya habia aceptado y el reintento la duplicaba.
+    timeoutMs: num(env.PROG_TIMEOUT_PUBLICACION_MIN, 20) * MIN,
     // Asistente de marketing: autoprogramacion de fechas (apagada por defecto) y caducidad de piezas (dias; 0 = sin limite).
     autoprogramar: /^(1|true|si|sí|on|yes)$/i.test(String(env.PROG_AUTOPROGRAMAR ?? '').trim()),
     caducidadMs: num(env.PROG_CADUCIDAD_DIAS, 30) * DIA,
+    // Cola sana: purga de trabajos sin clip/archivo (PROG_PURGAR_INVALIDOS=off la apaga), replanificacion de turnos vencidos
+    // (PROG_REAJUSTAR_VENCIDOS=off) y tolerancia antes de considerar "vencido" un turno (minutos).
+    purgarInvalidos: !/^(0|false|no|off)$/i.test(String(env.PROG_PURGAR_INVALIDOS ?? 'on').trim()),
+    reajustarVencidos: !/^(0|false|no|off)$/i.test(String(env.PROG_REAJUSTAR_VENCIDOS ?? 'on').trim()),
+    vencidoToleranciaMs: num(env.PROG_VENCIDO_TOLERANCIA_MIN, 60) * MIN,
+    // Un intento que no publico NADA (todas las redes fallaron) no gasta cupo diario y solo espera la separacion minima.
+    fallosNoConsumenCupo: !/^(0|false|no|off)$/i.test(String(env.PROG_FALLOS_NO_CONSUMEN_CUPO ?? 'on').trim()),
   });
 }
 
@@ -92,6 +108,10 @@ export function normalizar(c) {
   r.timeoutMs = Math.max(1000, r.timeoutMs);
   r.autoprogramar = Boolean(r.autoprogramar);
   r.caducidadMs = Math.max(0, Number(r.caducidadMs) || 0);
+  r.purgarInvalidos = r.purgarInvalidos !== false;
+  r.reajustarVencidos = r.reajustarVencidos !== false;
+  r.fallosNoConsumenCupo = r.fallosNoConsumenCupo !== false;
+  r.vencidoToleranciaMs = Number.isFinite(Number(r.vencidoToleranciaMs)) && r.vencidoToleranciaMs !== null ? Math.max(0, Number(r.vencidoToleranciaMs)) : 60 * MIN;
   return Object.freeze(r);
 }
 
@@ -119,7 +139,7 @@ function datosVacios() {
 }
 
 function estadoVacio() {
-  return { ejecuciones: [], proximaEjecucionMin: 0, planes: {}, semanas: {}, codigos: {}, actualizadoEn: null };
+  return { ejecuciones: [], fallidas: [], proximaEjecucionMin: 0, planes: {}, semanas: {}, codigos: {}, actualizadoEn: null };
 }
 
 /** Respaldo local: un solo JSON, escritura atomica (temporal + rename), encadenada para que no se pisen. */
@@ -259,6 +279,9 @@ async function crearAlmacenMongo({ uri, cargarModulo, nombreBd }) {
  * @param {string} [o.rutaJson]      ruta del JSON de respaldo
  * @param {string|null} [o.mongoUri] por defecto process.env.MONGODB_URI
  * @param {() => Promise<object>} [o.cargarMongo]   por defecto import('mongodb')
+ * @param {(job:object) => Promise<{ok:boolean, motivo?:string, detalle?:string, rutaVideo?:string}>} [o.validarTrabajo]
+ *        comprueba que el clip y su mp4 sigan existiendo; por defecto mira el registro de clips y el volumen (solo trabajos con
+ *        clipId o con mp4 dentro de CLIPS_DIR)
  */
 /** PROG_AUTOARRANQUE=on: el programador se enciende solo al arrancar el servidor (tras cada deploy o reinicio en Railway). */
 export const autoarranqueActivo = (env = process.env) => /^(1|true|si|sí|on|yes)$/i.test(String(env.PROG_AUTOARRANQUE ?? '').trim());
@@ -314,6 +337,12 @@ export function crearProgramador(o = {}) {
     }
   }
   const guardarJob = (job) => persistir('guardarJob', job);
+  /** Guarda varios trabajos. El respaldo JSON vuelca TODA la cola de una vez, asi que basta una escritura. */
+  const guardarJobs = async (jobs) => {
+    if (!jobs.length) return;
+    if (almacen && almacen.tipo === 'json') { await guardarJob(jobs[0]); return; }
+    for (const j of jobs) await guardarJob(j);
+  };
   const guardarEstado = async () => {
     datos.estado.actualizadoEn = iso(ahora());
     await persistir('guardarEstado', datos.estado);
@@ -400,6 +429,7 @@ export function crearProgramador(o = {}) {
       }
     }
     datos.estado.ejecuciones = (datos.estado.ejecuciones || []).filter((t) => t > ahora() - 48 * HORA);
+    datos.estado.fallidas = (datos.estado.fallidas || []).filter((t) => t > ahora() - 48 * HORA);
     // Registro de codigos publicados: se completa con los trabajos ya publicados (por si el estado es anterior a esta version).
     if (!datos.estado.codigos || typeof datos.estado.codigos !== 'object') datos.estado.codigos = {};
     for (const job of datos.jobs) {
@@ -427,9 +457,9 @@ export function crearProgramador(o = {}) {
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - atras)).toISOString().slice(0, 10);
   };
 
-  function podar(mapa, conservar) {
-    const claves = Object.keys(mapa).sort();
-    for (const k of claves.slice(0, Math.max(0, claves.length - conservar))) delete mapa[k];
+  /** Borra las claves (fechas AAAA-MM-DD) anteriores a `corte`. Por fecha y no por cantidad: planificar dias FUTUROS no debe expulsar el plan de hoy. */
+  function podar(mapa, corte) {
+    for (const k of Object.keys(mapa)) if (k < corte) delete mapa[k];
   }
 
   /** Plan del dia (se decide una vez, queda guardado y sobrevive reinicios). */
@@ -449,7 +479,7 @@ export function crearProgramador(o = {}) {
       }
       sem = { diasInactivos: dias.slice(0, k) };
       datos.estado.semanas[semana] = sem;
-      podar(datos.estado.semanas, 6);
+      podar(datos.estado.semanas, fechaLocal(ms - 42 * DIA));
     }
     const inactivo = sem.diasInactivos.includes(desplazado(ms).getUTCDay()) || azar() < cfg.probDiaInactivo;
     const plan = {
@@ -459,7 +489,7 @@ export function crearProgramador(o = {}) {
       desde: Math.round(inicioDiaLocal(ms) + cfg.horaDesde * HORA + azar() * cfg.arranqueMaxMs),
     };
     datos.estado.planes[fecha] = plan;
-    podar(datos.estado.planes, 14);
+    podar(datos.estado.planes, fechaLocal(ms - 14 * DIA));
     return { plan, nuevo: true };
   }
 
@@ -477,7 +507,14 @@ export function crearProgramador(o = {}) {
   }
 
   const ejecucionesEnVentana = (ms) => datos.estado.ejecuciones.filter((t) => t >= ms - VENTANA_MS && t <= ms).length;
-  const ejecucionesDelDia = (ms) => datos.estado.ejecuciones.filter((t) => fechaLocal(t) === fechaLocal(ms)).length;
+  // Un intento en que NINGUNA red publico nada (p. ej. Facebook caido) sigue contando para el tope por HORA (no se martillea a Meta)
+  // pero no gasta el cupo del DIA: los clips buenos de la jornada no se quedan sin su turno por culpa de un fallo.
+  const ejecucionesDelDia = (ms) => {
+    const dia = fechaLocal(ms);
+    const hechas = datos.estado.ejecuciones.filter((t) => fechaLocal(t) === dia).length;
+    const fallidas = cfg.fallosNoConsumenCupo ? (datos.estado.fallidas || []).filter((t) => fechaLocal(t) === dia).length : 0;
+    return Math.max(0, hechas - fallidas);
+  };
 
   /** Decide si toca ejecutar algo ahora. No modifica trabajos; solo puede crear/guardar el plan del dia. */
   function evaluar(ms) {
@@ -503,6 +540,7 @@ export function crearProgramador(o = {}) {
 
   async function ejecutar(job, inicio) {
     const pendientes = job.platforms.filter((p) => !(job.resultados[p] && job.resultados[p].ok));
+    const proximaPrevia = datos.estado.proximaEjecucionMin;
     job.status = 'running';
     job.attempts += 1;
     job.iniciadoEn = iso(inicio);
@@ -545,8 +583,18 @@ export function crearProgramador(o = {}) {
     }
     podarCodigos(datos.estado.codigos);
     const fallidas = job.platforms.filter((p) => !(job.resultados[p] && job.resultados[p].ok));
+    // El mp4 desaparecio entre la comprobacion del ciclo y el envio: no es un fallo de la red, es un trabajo roto. Se purga.
+    const sinArchivo = pendientes.length > 0 && pendientes.every((p) => !(job.resultados[p] && job.resultados[p].ok)
+      && /^(ARCHIVO_NO_ENCONTRADO|SIN_VIDEO)$/.test(String(job.resultados[p].codigo || '')));
+    const ningunaOk = pendientes.every((p) => !(job.resultados[p] && job.resultados[p].ok));
     job.actualizadoEn = marcaFin;
-    if (fallidas.length === 0) {
+    if (sinArchivo) {
+      job.status = 'cancelled';
+      job.purgado = true;
+      job.motivoPurga = 'archivo_no_disponible';
+      job.purgadoEn = marcaFin;
+      job.lastError = 'Purgado: el video ya no esta en el servidor (' + String(job.resultados[pendientes[0]].error || '').slice(0, 160) + ')';
+    } else if (fallidas.length === 0) {
       job.status = 'published';
       job.publicadoEn = marcaFin;
       job.lastError = null;
@@ -572,13 +620,28 @@ export function crearProgramador(o = {}) {
       plataformas: pendientes,
       resultados: copia(Object.fromEntries(pendientes.map((p) => [p, job.resultados[p]]))),
       estadoFinal: job.status,
+      ...(sinArchivo ? { origen: 'purga' } : {}),
     };
     datos.historial.unshift(entrada);
     datos.historial.length = Math.min(datos.historial.length, MAX_HISTORIAL);
-    datos.estado.proximaEjecucionMin = fin + siguienteEspera();
+    if (sinArchivo) {
+      // Trabajo roto: no gasta turno ni cupo ni espera (se devuelve el ritmo tal como estaba) y el ciclo sigue con el siguiente clip.
+      datos.estado.ejecuciones = datos.estado.ejecuciones.filter((t) => t !== inicio);
+      datos.estado.proximaEjecucionMin = proximaPrevia;
+    } else if (cfg.fallosNoConsumenCupo && ningunaOk) {
+      // Nada salio publicado: no hay motivo para la pausa "humana" larga; solo la separacion minima, y no gasta cupo del dia.
+      datos.estado.fallidas = [...(datos.estado.fallidas || []), inicio].filter((t) => t > inicio - 48 * HORA);
+      datos.estado.proximaEjecucionMin = fin + cfg.gapMinMs;
+    } else {
+      datos.estado.proximaEjecucionMin = fin + siguienteEspera();
+    }
     await guardarJob(job);
     await persistir('agregarHistorial', entrada);
     await guardarEstado();
+    if (sinArchivo) {
+      logger.warn('Programador: trabajo purgado al publicar (el video ya no existe); se sigue con el siguiente', { jobId: job.id, clipId: job.clipId });
+      return { ejecutado: false, motivo: 'archivo-no-disponible', purgado: true, jobId: job.id, status: job.status };
+    }
     // Publicado en TODAS sus redes: el mp4 renderizado ya no hace falta (si ningun otro trabajo pendiente lo usa).
     if (job.status === 'published' && job.rutaVideo && !datos.jobs.some((j) => j.id !== job.id && j.rutaVideo === job.rutaVideo && (j.status === 'queued' || j.status === 'running'))) {
       await (o.limpiar || limpiarClipPublicado)({ rutaVideo: job.rutaVideo }).catch(() => {});
@@ -589,6 +652,216 @@ export function crearProgramador(o = {}) {
     }
     return { ejecutado: true, jobId: job.id, status: job.status, resultados: copia(job.resultados) };
   }
+
+  // ---- cola sana: trabajos sin clip/archivo, turnos vencidos, borrado en cascada ----
+
+  /** Validacion por defecto: el clip sigue en el registro y su mp4 sigue en el volumen. Solo juzga trabajos con clipId o con mp4 en CLIPS_DIR. */
+  async function validarPorDefecto(job) {
+    if (job.clipId && !store.buscar(job.clipId)) {
+      return { ok: false, motivo: 'clip_eliminado', detalle: 'El clip ' + job.clipId + ' ya no existe (fue eliminado)' };
+    }
+    const ruta = job.rutaVideo ? String(job.rutaVideo) : '';
+    const enVolumen = ruta ? path.join(config.clipsDir, path.basename(ruta)) : '';
+    const gestionado = Boolean(job.clipId) || (ruta && (ruta === enVolumen || ruta.startsWith(config.clipsDir + path.sep)));
+    if (!gestionado) return { ok: true };
+    if (!ruta) return { ok: false, motivo: 'sin_video', detalle: 'El trabajo no tiene video asociado' };
+    // Se prueba la ruta guardada y la misma pieza en el volumen ACTUAL (CLIPS_DIR pudo cambiar entre despliegues).
+    for (const candidata of new Set([ruta, enVolumen])) {
+      try {
+        const info = await fs.stat(candidata);
+        if (info.isFile() && info.size > 0) return { ok: true, rutaVideo: candidata };
+      } catch { /* siguiente candidata */ }
+    }
+    return { ok: false, motivo: 'archivo_no_disponible', detalle: 'El video ' + path.basename(ruta) + ' ya no esta en el servidor (volumen/disco)' };
+  }
+  // Sin validador propio solo se mira el disco de los trabajos que gestiona el servidor (con clipId o con mp4 en CLIPS_DIR):
+  // el resto no cuesta ni un await en cada ciclo.
+  const requiereValidar = (job) => Boolean(o.validarTrabajo) || Boolean(job.clipId)
+    || (typeof job.rutaVideo === 'string' && job.rutaVideo.startsWith(config.clipsDir + path.sep));
+  const validarTrabajo = async (job) => {
+    if (!requiereValidar(job)) return { ok: true };
+    try {
+      return (await (o.validarTrabajo || validarPorDefecto)(job)) || { ok: true };
+    } catch (error) {
+      // Si NO se puede comprobar (error de disco/lectura) no se purga: peor es perder un clip bueno.
+      logger.warn('Programador: no se pudo validar el trabajo; se conserva', { jobId: job.id, mensaje: error.message });
+      return { ok: true };
+    }
+  };
+
+  /** Cancela un trabajo en cola como purgado (MongoDB/JSON) y deja su fila en la bitacora: nada queda "colgado" sin explicacion. */
+  async function marcarPurgado(job, { motivo, detalle }, ms = ahora()) {
+    const marca = iso(ms);
+    const pendientes = job.platforms.filter((p) => !(job.resultados[p] && job.resultados[p].ok));
+    job.status = 'cancelled';
+    job.purgado = true;
+    job.motivoPurga = motivo;
+    job.purgadoEn = marca;
+    job.lastError = 'Purgado: ' + detalle;
+    job.actualizadoEn = marca;
+    await guardarJob(job);
+    const entrada = {
+      id: 'hist_' + crypto.randomBytes(4).toString('hex'),
+      jobId: job.id,
+      clipId: job.clipId,
+      publication_code: job.publication_code || null,
+      origen: 'purga',
+      intento: job.attempts,
+      inicio: marca,
+      fin: marca,
+      plataformas: pendientes,
+      resultados: Object.fromEntries(pendientes.map((p) => [p, { ok: false, cancelado: true, error: detalle, detalle: motivo, codigo: 'PURGADO', timestamp: marca, transitorio: false }])),
+      estadoFinal: 'cancelled',
+    };
+    datos.historial.unshift(entrada);
+    datos.historial.length = Math.min(datos.historial.length, MAX_HISTORIAL);
+    await persistir('agregarHistorial', entrada);
+    logger.warn('Programador: trabajo purgado', { jobId: job.id, clipId: job.clipId, motivo, redes: pendientes });
+  }
+
+  /** Primeros huecos validos (horario, tope por hora y por dia, plan de cada dia) sin contar los trabajos `excluir`. */
+  function huecos(cantidad, { excluir = [], ms = ahora() } = {}) {
+    const ocupados = datos.jobs
+      .filter((j) => j.status === 'queued' && !excluir.includes(j.id))
+      .map((j) => Date.parse(j.scheduledAt))
+      .filter(Number.isFinite);
+    const planes = new Map();   // el plan de cada dia se pide una sola vez por busqueda
+    const planDia = (t) => {
+      const k = fechaLocal(t);
+      if (!planes.has(k)) planes.set(k, planDe(t).plan);
+      return planes.get(k);
+    };
+    return planificarHuecos({
+      ahora: ms,
+      diasMax: 14,
+      desde: Math.max(ms, datos.estado.proximaEjecucionMin || 0),
+      cantidad,
+      ocupados,
+      ejecuciones: (datos.estado.ejecuciones || []).filter((t) => !cfg.fallosNoConsumenCupo || !(datos.estado.fallidas || []).includes(t)),
+      cfg,
+      azar,
+      capDia: (t) => { const plan = planDia(t); return plan.activo ? plan.objetivo : 0; },
+      inicioDia: (t) => planDia(t).desde,
+    });
+  }
+
+  function reprogramar(job, cuandoMs, motivo, ms = ahora()) {
+    job.fechaOriginal = job.fechaOriginal || job.scheduledAt;
+    job.scheduledAt = iso(cuandoMs);
+    if (!job.fechaManual) job.autoFecha = true;
+    job.reajustes = (job.reajustes || 0) + 1;
+    job.motivoReajuste = motivo;
+    job.reajustadoEn = iso(ms);
+    job.actualizadoEn = iso(ms);
+  }
+
+  /**
+   * Cierra los huecos de la cola: cada trabajo automatico (sin fecha elegida por la persona y sin intentos) se adelanta al primer
+   * hueco valido si queda mas de 5 min antes que su turno actual. Se llama tras purgar/borrar clips. Nunca retrasa nada.
+   * @returns {Promise<{ movidos: number }>}
+   */
+  async function recalcularCola(ms = ahora(), { motivo = 'recalculo' } = {}) {
+    cargada ||= inicializar();
+    await cargada;
+    const candidatos = datos.jobs
+      .filter((j) => j.status === 'queued' && j.attempts === 0 && !j.fechaManual && Date.parse(j.scheduledAt) > ms)
+      .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) || Date.parse(a.creadoEn) - Date.parse(b.creadoEn));
+    const movidos = [];
+    for (const job of candidatos) {
+      const actual = Date.parse(job.scheduledAt);
+      const [nuevo] = huecos(1, { excluir: [job.id], ms });
+      if (Number.isFinite(nuevo) && nuevo + 5 * MIN < actual) {
+        reprogramar(job, nuevo, motivo, ms);
+        movidos.push(job);
+      }
+    }
+    await guardarJobs(movidos);
+    if (candidatos.length) await guardarEstado();   // planDe pudo decidir el plan de dias futuros
+    if (movidos.length) logger.info('Programador: cola recalculada', { motivo, movidos: movidos.length });
+    return { movidos: movidos.length };
+  }
+
+  /**
+   * Replanifica los pendientes cuyo turno ya paso por mas de la tolerancia y que hoy no pueden salir. Mantiene el orden original y
+   * los reparte por los primeros huecos validos (rellenando dias en blanco) en vez de dejarlos congelados como contenido viejo.
+   * @returns {Promise<{ reprogramados: number }>}
+   */
+  async function reajustarVencidos(ms = ahora(), { motivo = 'vencido' } = {}) {
+    cargada ||= inicializar();
+    await cargada;
+    const vencidos = datos.jobs
+      .filter((j) => j.status === 'queued' && Date.parse(j.scheduledAt) < ms - cfg.vencidoToleranciaMs)
+      .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) || Date.parse(a.creadoEn) - Date.parse(b.creadoEn))
+      .slice(0, REAJUSTE_LOTE);
+    if (vencidos.length === 0) return { reprogramados: 0 };
+    const turnos = huecos(vencidos.length, { excluir: vencidos.map((j) => j.id), ms });
+    const movidos = [];
+    for (const [i, job] of vencidos.entries()) {
+      if (!Number.isFinite(turnos[i])) break;
+      reprogramar(job, turnos[i], motivo, ms);
+      movidos.push(job);
+    }
+    const n = movidos.length;
+    await guardarJobs(movidos);
+    await guardarEstado();
+    if (n < vencidos.length) ultimoReajusteMs = ahora() + 55 * MIN;   // el horizonte esta lleno: no se vuelve a calcular en una hora
+    if (n) logger.info('Programador: turnos vencidos replanificados', { reprogramados: n, motivo });
+    return { reprogramados: n };
+  }
+
+  /**
+   * Revisa TODOS los trabajos en cola y purga los que ya no pueden publicarse (clip borrado o mp4 ausente). Si purgo alguno,
+   * recalcula la cola. Barato: un stat por trabajo en cola.
+   * @returns {Promise<{ revisados: number, purgados: Array<{jobId:string, clipId:string|null, motivo:string}> }>}
+   */
+  async function purgarInvalidos(ms = ahora()) {
+    cargada ||= inicializar();
+    await cargada;
+    if (!cfg.purgarInvalidos) return { revisados: 0, purgados: [] };
+    const purgados = [];
+    const enCola = datos.jobs.filter((j) => j.status === 'queued');
+    for (const job of enCola) {
+      const v = await validarTrabajo(job);
+      if (job.status !== 'queued') continue;   // cambio mientras se esperaba el disco
+      if (v.ok) {
+        if (v.rutaVideo && v.rutaVideo !== job.rutaVideo) {   // el mp4 sigue en el volumen pero la ruta guardada era otra: se corrige
+          job.rutaVideo = v.rutaVideo;
+          job.actualizadoEn = iso(ms);
+          await guardarJob(job);
+        }
+        continue;
+      }
+      await marcarPurgado(job, v, ms);
+      purgados.push({ jobId: job.id, clipId: job.clipId, motivo: v.motivo });
+    }
+    if (purgados.length && cfg.reajustarVencidos) await recalcularCola(ms, { motivo: 'purga' });
+    return { revisados: enCola.length, purgados };
+  }
+
+  /**
+   * Borrado de un clip: cancela sus turnos pendientes (todas las redes) y recalcula la cola. Un envio que esta publicando AHORA no
+   * se puede cortar: se informa en `enCurso`.
+   * @returns {Promise<{ cancelados: string[], enCurso: string[] }>}
+   */
+  async function cancelarDeClip(clipId, { motivo = 'clip_eliminado', detalle } = {}) {
+    cargada ||= inicializar();
+    await cargada;
+    const id = String(clipId || '');
+    const ms = ahora();
+    const propios = datos.jobs.filter((j) => j.clipId === id);
+    const cancelados = [];
+    for (const job of propios.filter((j) => j.status === 'queued')) {
+      await marcarPurgado(job, { motivo, detalle: detalle || 'El clip ' + id + ' fue eliminado' }, ms);
+      cancelados.push(job.id);
+    }
+    if (cancelados.length && cfg.reajustarVencidos) await recalcularCola(ms, { motivo: 'borrado' });
+    return { cancelados, enCurso: propios.filter((j) => j.status === 'running').map((j) => j.id) };
+  }
+
+  const MOTIVOS_REAJUSTE = new Set(['dia-inactivo', 'cupo-diario', 'fuera-de-horario']);
+  const REAJUSTE_CADA_MS = 5 * MIN;   // la replanificacion no corre en cada ciclo de 30 s
+  const REAJUSTE_LOTE = 20;           // y cada pasada mueve a lo sumo 20 turnos (acota el calculo con colas enormes)
+  let ultimoReajusteMs = 0;
 
   /** Un ciclo: evalua y, si toca, publica UN clip. Estrictamente secuencial (nunca dos a la vez). */
   async function tick() {
@@ -604,21 +877,48 @@ export function crearProgramador(o = {}) {
           await reconectarMongo().catch((error) => logger.warn('Programador: reintento de MongoDB fallido', { mensaje: error.message }));
         }
         await archivarCaducadas(ms);
-        const decision = evaluar(ms);
-        if (decision.sucio) await guardarEstado();
-        if (!decision.ok) return { ejecutado: false, motivo: decision.motivo };
-        // Red de seguridad: si el codigo de esta pieza ya salio en todas sus redes, no se vuelve a publicar ni a poner en cola.
-        const yaSalio = decision.job.publication_code
-          && plataformasPendientes(datos.estado.codigos, decision.job.publication_code, decision.job.platforms).length === 0;
-        if (yaSalio) {
-          const reg = datos.estado.codigos[decision.job.publication_code];
-          decision.job.status = 'cancelled';
-          decision.job.lastError = 'Ya publicado el ' + reg.publicadoEn + ' (codigo ' + decision.job.publication_code + ')';
-          decision.job.actualizadoEn = iso(ms);
-          await guardarJob(decision.job);
-          return { ejecutado: false, motivo: 'ya-publicado', jobId: decision.job.id };
+        // Antes de gastar un turno: los trabajos sin clip o sin mp4 se purgan y NO cuentan.
+        const purga = await purgarInvalidos(ms);
+        let previo = purga.purgados.length ? { ejecutado: false, motivo: 'purga', purgados: purga.purgados.length } : null;
+        // Si el primero no sale (purgado al publicar, o ya publicado), se sigue en el MISMO ciclo con el siguiente valido.
+        for (let vuelta = 0; vuelta < 12; vuelta += 1) {
+          const t = vuelta === 0 ? ms : ahora();
+          const decision = evaluar(t);
+          if (decision.sucio) await guardarEstado();
+          if (!decision.ok) {
+            // Hoy no puede salir nada y hay turnos que ya quedaron viejos: se replanifican a los primeros huecos validos.
+            if (cfg.reajustarVencidos && MOTIVOS_REAJUSTE.has(decision.motivo) && t - ultimoReajusteMs >= REAJUSTE_CADA_MS) {
+              ultimoReajusteMs = t;
+              await reajustarVencidos(t, { motivo: decision.motivo }).catch((error) => logger.warn('Programador: no se pudieron replanificar los turnos vencidos', { mensaje: error.message }));
+            }
+            return previo && previo.motivo !== 'purga' ? previo : { ejecutado: false, motivo: decision.motivo, ...(purga.purgados.length ? { purgados: purga.purgados.length } : {}) };
+          }
+          const job = decision.job;
+          // Ultima comprobacion justo antes de publicar (el mp4 pudo desaparecer desde el barrido).
+          const v = await validarTrabajo(job);
+          if (!v.ok && cfg.purgarInvalidos) {
+            await marcarPurgado(job, v, t);
+            previo = { ejecutado: false, motivo: 'purgado', jobId: job.id };
+            continue;
+          }
+          if (v.ok && v.rutaVideo && v.rutaVideo !== job.rutaVideo) job.rutaVideo = v.rutaVideo;
+          // Red de seguridad: si el codigo de esta pieza ya salio en todas sus redes, no se vuelve a publicar ni a poner en cola.
+          const yaSalio = job.publication_code
+            && plataformasPendientes(datos.estado.codigos, job.publication_code, job.platforms).length === 0;
+          if (yaSalio) {
+            const reg = datos.estado.codigos[job.publication_code];
+            job.status = 'cancelled';
+            job.lastError = 'Ya publicado el ' + reg.publicadoEn + ' (codigo ' + job.publication_code + ')';
+            job.actualizadoEn = iso(t);
+            await guardarJob(job);
+            previo = { ejecutado: false, motivo: 'ya-publicado', jobId: job.id };
+            continue;
+          }
+          const r = await ejecutar(job, t);
+          if (r.purgado) { previo = r; continue; }
+          return r;
         }
-        return await ejecutar(decision.job, ms);
+        return previo || { ejecutado: false, motivo: 'sin-pendientes' };
       } finally {
         ocupado = false;
       }
@@ -920,6 +1220,7 @@ export function crearProgramador(o = {}) {
     if (!job) throw errorCodigo('NO_ENCONTRADO', 'No existe el trabajo ' + id);
     if (job.status !== 'failed' && job.status !== 'cancelled') throw errorCodigo('NO_REINTENTABLE', 'Solo se reintenta un trabajo fallido o cancelado');
     if (job.archivado) throw errorCodigo('NO_REINTENTABLE', 'La pieza esta archivada por caducidad; no se recicla');
+    if (job.purgado) throw errorCodigo('NO_REINTENTABLE', 'El clip o su video ya no existen en el servidor (' + (job.motivoPurga || 'purgado') + '); vuelve a generarlo y programalo de nuevo');
     if (job.publication_code && plataformasPendientes(datos.estado.codigos, job.publication_code, job.platforms).length === 0) {
       throw errorCodigo('NO_REINTENTABLE', 'La pieza ' + job.publication_code + ' ya figura como publicada');
     }
@@ -938,6 +1239,23 @@ export function crearProgramador(o = {}) {
   const listar = (filtro = {}) =>
     copia(datos.jobs.filter((j) => !filtro.status || j.status === filtro.status).sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt)));
   const historial = (limite = 50) => copia(datos.historial.slice(0, limite));
+
+  /** Por que NO sale nada ahora mismo, en claro (sin crear planes ni tocar el estado). null = puede salir. */
+  function motivoActual(ms) {
+    const fmt = (t) => new Date(t + cfg.utcOffsetHoras * HORA).toISOString().slice(11, 16);
+    const hayCola = datos.jobs.some((j) => j.status === 'queued' && Date.parse(j.scheduledAt) <= ms);
+    if (!hayCola) return { codigo: 'sin-pendientes', texto: 'No hay trabajos vencidos en la cola.' };
+    if (detenido) return { codigo: 'pausado', texto: 'El publicador esta en pausa.' };
+    if (ejecucionesEnVentana(ms) >= cfg.maxPorVentana) return { codigo: 'cupo-horario', texto: 'Tope de ' + cfg.maxPorVentana + ' por hora alcanzado.' };
+    const plan = datos.estado.planes[fechaLocal(ms)];
+    if (!plan) return { codigo: 'sin-plan', texto: 'El plan de hoy se decide en el proximo ciclo.' };
+    if (!plan.activo) return { codigo: 'dia-inactivo', texto: 'Hoy es DIA INACTIVO segun el plan semanal (descanso aleatorio anti-bot): no sale nada hasta manana ' + fmt(inicioDiaLocal(ms) + DIA + cfg.horaDesde * HORA) + '. Para publicar todos los dias: PROG_MAX_DIAS_INACTIVOS_SEMANA=0 y PROG_PROB_DIA_INACTIVO=0.' };
+    const hora = horaLocal(ms);
+    if (hora < cfg.horaDesde || hora >= cfg.horaHasta || ms < plan.desde) return { codigo: 'fuera-de-horario', texto: 'Fuera de horario: hoy arranca a las ' + fmt(Math.max(plan.desde, inicioDiaLocal(ms) + cfg.horaDesde * HORA)) + ' y cierra a las ' + String(cfg.horaHasta).padStart(2, '0') + ':00.' };
+    if (ejecucionesDelDia(ms) >= plan.objetivo) return { codigo: 'cupo-diario', texto: 'Cupo del dia completo (' + plan.objetivo + ' envios). Sigue manana.' };
+    if (ms < datos.estado.proximaEjecucionMin) return { codigo: 'espera-cadencia', texto: 'Pausa de ritmo: sale a las ' + fmt(datos.estado.proximaEjecucionMin) + '.' };
+    return null;
+  }
 
   function estadoActual() {
     const ms = ahora();
@@ -960,9 +1278,14 @@ export function crearProgramador(o = {}) {
       hoy: plan ? { ...plan, ejecutados: ejecucionesDelDia(ms) } : null,
       proximaEjecucionMin: datos.estado.proximaEjecucionMin ? iso(datos.estado.proximaEjecucionMin) : null,
       enCola: datos.jobs.filter((j) => j.status === 'queued').length,
+      esperando: motivoActual(ms),
       autoprogramar: cfg.autoprogramar,
       caducidadDias: cfg.caducidadMs > 0 ? Math.round(cfg.caducidadMs / DIA) : null,
       codigosPublicados: Object.keys(datos.estado.codigos || {}).length,
+      purgados: datos.jobs.filter((j) => j.purgado).length,
+      reajustados: datos.jobs.filter((j) => j.status === 'queued' && j.reajustes).length,
+      vencidos: datos.jobs.filter((j) => j.status === 'queued' && Date.parse(j.scheduledAt) < ms - cfg.vencidoToleranciaMs).length,
+      limpiezaCola: { purgarInvalidos: cfg.purgarInvalidos, reajustarVencidos: cfg.reajustarVencidos, toleranciaMin: Math.round(cfg.vencidoToleranciaMs / MIN) },
     };
   }
 
@@ -1037,7 +1360,7 @@ export function crearProgramador(o = {}) {
     };
   }
 
-  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, registrarDiagnostico, registrarEnvioDirecto, alTerminar: (fn) => { gancho = typeof fn === 'function' ? fn : null; }, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, config: cfg };
+  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, registrarDiagnostico, registrarEnvioDirecto, alTerminar: (fn) => { gancho = typeof fn === 'function' ? fn : null; }, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, purgarInvalidos, reajustarVencidos, recalcularCola, cancelarDeClip, config: cfg };
 }
 
 export const programador = crearProgramador();

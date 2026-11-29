@@ -66,6 +66,9 @@ export function construirCalendario(jobs, { ahora = Date.now(), utcOffsetHoras =
       enMinutos: Number.isFinite(t) ? Math.round((t - ahora) / 60000) : null,
       resumen: String(j.descripcion || '').replace(/\s+/g, ' ').trim().slice(0, 80),
       error: j.lastError || null,
+      reajustado: Boolean(j.reajustes),
+      fechaOriginal: j.fechaOriginal || null,
+      motivoReajuste: j.motivoReajuste || null,
     };
   });
 
@@ -116,7 +119,7 @@ export function construirBitacora({ historial = [], jobs = [] } = {}, { limite =
         fecha: local ? local.fecha : null,
         hora: local ? local.horaExacta : null,
         zona: etiquetaZona(utcOffsetHoras),
-        estado: res.ok ? 'publicado' : (reintentando ? 'reintentando' : 'fallido'),
+        estado: res.ok ? 'publicado' : (res.cancelado ? 'cancelado' : (reintentando ? 'reintentando' : 'fallido')),
         intento: e.intento ?? null,
         origen: e.origen || 'cola',
         via: viaDeResultado(r, res),

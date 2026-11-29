@@ -53,6 +53,7 @@ const ETIQUETAS_ENVIO = {
   publicado: { texto: 'Publicado', nivel: 'ok' },
   fallido: { texto: 'Falló', nivel: 'mal' },
   reintentando: { texto: 'Reintentando', nivel: 'aviso' },
+  cancelado: { texto: 'Cancelado (clip no disponible)', nivel: 'neutro' },
 };
 export function etiquetaEnvio(estado) {
   return ETIQUETAS_ENVIO[estado] || { texto: estado || '—', nivel: 'neutro' };

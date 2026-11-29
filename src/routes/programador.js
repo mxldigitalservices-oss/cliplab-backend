@@ -402,6 +402,50 @@ router.post(
   })
 );
 
+// Borrar un clip cancela sus turnos pendientes (sin dejar referencias rotas), recalcula la cola y retira archivo y registro.
+router.delete(
+  "/api/clips/:id",
+  ah(async (req, res) => {
+    const clipId = idDe(req.params.id, "id de clip");
+    await programador.cargar();
+    const clip = store.buscar(clipId);
+    const cascada = await programador.cancelarDeClip(clipId, { motivo: "clip_eliminado", detalle: "Clip eliminado manualmente" });
+    if (cascada.enCurso.length) {
+      throw new ErrorServicio("El clip se está publicando ahora mismo; espera a que termine para borrarlo.", 409);
+    }
+    let archivoBorrado = false;
+    if (clip?.url) {
+      const { borrarSeguro } = await import("../utils/tmpCleaner.js");
+      archivoBorrado = await borrarSeguro(path.join(config.clipsDir, path.basename(String(clip.url))), [config.clipsDir]);
+    }
+    const registrosEliminados = clip ? store.eliminarClips([clipId]) : 0;
+    await invalidarCache(clipId);
+    res.json({ ok: true, clipId, turnosCancelados: cascada.cancelados, archivoBorrado, registrosEliminados });
+  })
+);
+
+// Purga manual: turnos cuyo clip/archivo ya no existe -> cancelled/purgado, y reajuste de los vencidos.
+router.post(
+  "/api/programador/purgar-invalidos",
+  ah(async (req, res) => {
+    await programador.cargar();
+    const purga = await programador.purgarInvalidos();
+    const reajuste = await programador.reajustarVencidos(undefined, { motivo: "manual" });
+    await invalidarCache("");
+    res.json({ ok: true, purga, reajuste, ...(await leerEstado()) });
+  })
+);
+
+router.post(
+  "/api/programador/reajustar",
+  ah(async (req, res) => {
+    await programador.cargar();
+    const cola = await programador.recalcularCola(undefined, { motivo: "manual" });
+    await invalidarCache("");
+    res.json({ ok: true, cola, ...(await leerEstado()) });
+  })
+);
+
 const STATUS_POR_CODIGO = { NO_ENCONTRADO: 404, EN_CURSO: 409, NO_CANCELABLE: 409, NO_REINTENTABLE: 409 };
 async function accionSobreTrabajo(id, accion) {
   await programador.cargar();

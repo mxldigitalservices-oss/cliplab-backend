@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -56,6 +57,9 @@ async function avanzar(prog, reloj, hasta, paso = MIN) {
   while (reloj.ms < hasta) { reloj.ms += paso; await prog.tick(); }
 }
 function clipListo(nombre, extra = {}) {
+  // El programador purga los trabajos cuyo mp4 ya no existe: el clip de prueba lleva su archivo real (aunque sea minimo).
+  mkdirSync(process.env.CLIPS_DIR, { recursive: true });
+  writeFileSync(path.join(process.env.CLIPS_DIR, nombre + '.mp4'), 'mp4');
   const clip = store.encolar('https://youtu.be/' + nombre);
   store.completar(clip.id, { url: '/clips/' + nombre + '.mp4', copy: 'Texto ' + nombre, marketing: { hashtags: ['#a'] }, ...extra });
   return clip.id;

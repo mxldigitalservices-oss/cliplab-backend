@@ -117,6 +117,84 @@ export function planificarSlots({ ahora, cantidad, ocupados = [], ejecuciones = 
 // --------------------------- registro de codigos publicados -----------------
 
 /**
+ * Primer hueco valido (first-fit) para `cantidad` piezas: el turno mas cercano que respeta el horario local, el tope por hora,
+ * el tope por dia, la separacion minima y (opcional) el plan de cada dia. A diferencia de `planificarSlots` (que SIEMPRE sigue
+ * despues del ultimo turno ocupado) este rellena los huecos: sirve para replanificar turnos vencidos y para cerrar dias en
+ * blanco cuando se borran clips.
+ * @param {object} p
+ * @param {number} p.ahora                 ms actuales (nunca devuelve un turno anterior)
+ * @param {number} [p.desde]               no antes de este instante (p. ej. fin de la espera de cadencia); por defecto `ahora`
+ * @param {number} p.cantidad
+ * @param {number[]} [p.ocupados]          turnos ya reservados por OTROS trabajos
+ * @param {number[]} [p.ejecuciones]       publicaciones recientes (cuentan para topes y separacion)
+ * @param {object} p.cfg                   config del programador
+ * @param {(ms:number)=>number} [p.capDia] tope de envios del dia de `ms` (0 = dia cerrado/inactivo); por defecto cfg.enviosDiaMax
+ * @param {(ms:number)=>number|null} [p.inicioDia]  hora minima del dia de `ms` (plan.desde)
+ * @param {number} [p.diasMax]             horizonte de busqueda (21 dias)
+ * @returns {number[]} ms, uno por pieza colocada (puede devolver menos si no hay hueco en el horizonte)
+ */
+export function planificarHuecos({ ahora, desde, cantidad, ocupados = [], ejecuciones = [], cfg, azar = Math.random, capDia = null, inicioDia = null, diasMax = 21 }) {
+  const n = Math.max(0, Math.floor(Number(cantidad) || 0));
+  const off = cfg.utcOffsetHoras;
+  const maxPorVentana = Math.max(1, cfg.maxPorVentana);
+  const gap = Math.max(MIN, cfg.gapMinMs || 0);
+  const tope = (t) => {
+    const c = capDia ? Number(capDia(t)) : cfg.enviosDiaMax;
+    return Number.isFinite(c) ? Math.max(0, Math.floor(c)) : Math.max(1, cfg.enviosDiaMax);
+  };
+  const usados = [...ocupados, ...ejecuciones].filter(Number.isFinite).sort((a, b) => a - b);
+  const limite = ahora + diasMax * DIA;
+  const base = Math.max(ahora, Number.isFinite(desde) ? desde : ahora);
+  const salida = [];
+  const porDia = new Map();   // fecha local -> envios ya ocupados ese dia (se mantiene al colocar cada pieza)
+  for (const u of usados) porDia.set(fechaLocal(u, off), (porDia.get(fechaLocal(u, off)) || 0) + 1);
+
+  for (let i = 0; i < n; i++) {
+    let t = enVentana(base, cfg, azar);
+    let colocado = false;
+    for (let intento = 0; intento < 1500 && t <= limite; intento++) {
+      const cap = tope(t);
+      const delDia = porDia.get(fechaLocal(t, off)) || 0;
+      if (cap <= 0 || delDia >= cap) {
+        t = enVentana(inicioDiaLocal(t, off) + DIA, cfg, azar);
+        continue;
+      }
+      const minimo = inicioDia ? Number(inicioDia(t)) : NaN;
+      if (Number.isFinite(minimo) && t < minimo && fechaLocal(minimo, off) === fechaLocal(t, off)) {
+        t = enVentana(minimo, cfg, azar);
+        continue;
+      }
+      const cercano = usados.find((u) => Math.abs(u - t) < gap);
+      if (cercano !== undefined) {
+        t = enVentana(cercano + gap + Math.floor(azar() * 3000), cfg, azar);
+        continue;
+      }
+      // Nunca mas de `maxPorVentana` envios dentro de cualquier hora que contenga a `t` (se miran tambien los turnos POSTERIORES).
+      const lista = [...usados, t].sort((a, b) => a - b);
+      const pos = lista.indexOf(t);
+      let choca = false;
+      for (let ini = Math.max(0, pos - maxPorVentana); ini <= pos; ini++) {
+        const grupo = lista.slice(ini, ini + maxPorVentana + 1);
+        if (grupo.length === maxPorVentana + 1 && grupo[grupo.length - 1] - grupo[0] < HORA) { choca = true; break; }
+      }
+      if (choca) {
+        t = enVentana(t + gap, cfg, azar);
+        continue;
+      }
+      colocado = true;
+      break;
+    }
+    if (!colocado) break;
+    t = Math.round(t);
+    salida.push(t);
+    usados.push(t);
+    porDia.set(fechaLocal(t, off), (porDia.get(fechaLocal(t, off)) || 0) + 1);
+    usados.sort((a, b) => a - b);
+  }
+  return salida;
+}
+
+/**
  * `codigos` = { [publication_code]: { clipId, plataformas: { red: ISO }, primeraPublicacion, publicadoEn } }
  * Registra la hora EXACTA en que `plataforma` publico el codigo. Si ya figuraba, conserva la hora original.
  */

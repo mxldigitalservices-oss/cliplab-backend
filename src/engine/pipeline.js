@@ -62,8 +62,21 @@ async function podarClips() {
     }
   }
 
+  // Un clip con turno pendiente en la cola de publicacion nunca se poda: borrarlo dejaba el turno inerte.
+  const protegidos = new Set();
+  try {
+    const { programador } = await import('./programador.js');
+    await programador.cargar();
+    for (const j of programador.listar()) {
+      if ((j.status === 'queued' || j.status === 'running') && j.rutaVideo) protegidos.add(path.basename(j.rutaVideo));
+    }
+  } catch (error) {
+    logger.warn('podarClips: no se pudo consultar la cola; no se poda nada esta vez', { mensaje: error.message });
+    return;
+  }
+
   videos.sort((a, b) => b.modificado - a.modificado);
-  for (const viejo of videos.slice(config.maxClipsStored)) {
+  for (const viejo of videos.filter((v) => !protegidos.has(v.nombre)).slice(config.maxClipsStored)) {
     await fs.rm(path.join(config.clipsDir, viejo.nombre), { force: true });
     store.retirarVideo('/clips/' + viejo.nombre);
   }
