@@ -28,8 +28,11 @@ test('config: ritmo fijo de 30 min por defecto; sin pausas largas, dias inactivo
   assert.equal(c.probDiaInactivo, 0);
   assert.equal(c.maxDiasInactivosSemana, 0);
   assert.equal(c.arranqueMaxMs, 0);
-  assert.equal(c.enviosDiaMax, 30);          // 15 h de horario / 30 min
-  assert.equal(c.maxPorVentana, 2);          // el tope duro sigue intacto
+  assert.equal(c.porTurno, 2);               // 2 videos por turno de 30 min
+  assert.equal(c.enviosDiaMax, 60);          // 15 h de horario = 30 turnos x 2
+  assert.equal(c.maxPorVentana, 4);          // 2 por turno x 2 turnos por hora
+  assert.equal(leerConfigProgramador({ PROG_POR_TURNO: '1' }).maxPorVentana, 2);   // 1 por turno: el tope clasico de 2/hora
+  assert.equal(leerConfigProgramador({ PROG_RITMO_MIN: '0' }).maxPorVentana, 2);
   assert.equal(leerConfigProgramador({ PROG_RITMO_MIN: '0' }).ritmoMs, 0);
   assert.equal(leerConfigProgramador({ PROG_ENVIOS_DIA_MAX: '6' }).enviosDiaMax, 6);   // un tope explicito se respeta
 });
@@ -52,7 +55,7 @@ async function crear(t0) {
   return { prog, reloj, salidas };
 }
 
-test('cola de 6 clips: sale uno cada ~30 min (inicio a inicio), nunca amontonados ni mas de 2 por hora', async () => {
+test('cola de 6 clips: salen 2 por turno (pegados) y un turno nuevo cada ~30 min, sin pasar de 4 por hora', async () => {
   const { prog, reloj, salidas } = await crear(local(9));
   await prog.cargar();
   for (let i = 0; i < 6; i++) await prog.encolar({ platforms: ['instagram'], rutaVideo: '/tmp/v' + i + '.mp4', descripcion: 'clip ' + i });
@@ -61,21 +64,26 @@ test('cola de 6 clips: sale uno cada ~30 min (inicio a inicio), nunca amontonado
     await prog.tick();
   }
   assert.equal(salidas.length, 6, 'salieron los 6');
-  for (let i = 1; i < salidas.length; i++) {
-    const dif = (salidas[i] - salidas[i - 1]) / MIN;
-    assert.ok(dif >= 30 && dif <= 37, 'separacion ' + dif + ' min (solo la demora del reloj de 30 s)');
+  // salidas: [T, T+7, T+30, T+37, T+60, T+67] -> pares cada ~7 min (6 de publicar + 1 de pausa) y turnos a ~30 min entre inicios
+  for (const [a, b] of [[0, 1], [2, 3], [4, 5]]) assert.ok((salidas[b] - salidas[a]) / MIN <= 8, 'el 2.o del turno debe salir enseguida');
+  for (const [a, b] of [[0, 2], [2, 4]]) {
+    const dif = (salidas[b] - salidas[a]) / MIN;
+    assert.ok(dif >= 30 && dif <= 37, 'turnos separados ' + dif + ' min');
   }
-  for (const t of salidas) assert.ok(salidas.filter((u) => u >= t && u <= t + 60 * MIN).length <= 2, 'mas de 2 en una hora');
+  for (const t of salidas) assert.ok(salidas.filter((u) => u >= t && u <= t + 60 * MIN).length <= 4, 'mas de 4 en una hora');
 });
 
-test('proyectarCola: turnos "por ritmo" se ubican a 30 min uno del otro, en horario, y el calendario los muestra asi', async () => {
+test('proyectarCola: turnos "por ritmo" se ubican por turnos de 30 min (2 por turno), en horario, y el calendario los muestra asi', async () => {
   const { prog, reloj } = await crear(local(19, 12));
   await prog.cargar();
   for (let i = 0; i < 5; i++) { await prog.encolar({ platforms: ['instagram'], rutaVideo: '/tmp/v' + i + '.mp4', descripcion: 'clip ' + i }); reloj.ms += 60 * 1000; }
   const proy = prog.proyectarCola();
   const horas = Object.values(proy).sort((a, b) => a - b);
   assert.equal(horas.length, 5);
-  for (let i = 1; i < horas.length; i++) assert.ok(horas[i] - horas[i - 1] >= 30 * MIN, 'turnos pegados en la proyeccion');
+  // 2 por turno: [0,1] y [2,3] van juntos (pausa corta) y cada turno nuevo arranca a >= 30 min del anterior
+  assert.ok(horas[1] - horas[0] <= 2 * MIN);
+  assert.ok(horas[2] - horas[0] >= 30 * MIN, 'turnos pegados en la proyeccion');
+  assert.ok(horas[4] - horas[2] >= 30 * MIN, 'turnos pegados en la proyeccion');
   // el horario cierra a las 23:00: el 5to turno (>= 21:12) sigue hoy y nada se proyecta fuera de 08:00-23:00 locales
   for (const h of horas) { const hl = new Date(h - 4 * 3600000).getUTCHours(); assert.ok(hl >= 8 && hl < 23, 'fuera de horario: ' + hl); }
   const cal = construirCalendario(prog.listar(), { ahora: reloj.ms, utcOffsetHoras: -4, proyeccion: proy });

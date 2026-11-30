@@ -92,12 +92,16 @@ export function leerConfigProgramador(env = process.env) {
   if (ritmoMin > 0) {
     const vacio = (k) => env[k] === undefined || env[k] === '';
     c.ritmoMs = ritmoMin * MIN;
+    // Cada turno de 30 min suelta hasta PROG_POR_TURNO videos (2 por defecto), uno tras otro con PROG_PAUSA_PAR_SEG de por medio.
+    c.porTurno = Math.max(1, Math.floor(num(env.PROG_POR_TURNO, 2)));
+    c.pausaParMs = Math.max(0, num(env.PROG_PAUSA_PAR_SEG, 60)) * 1000;
+    if (vacio('PROG_MAX_POR_HORA')) c.maxPorVentana = c.porTurno * Math.max(1, Math.ceil(60 / ritmoMin));
     c.gapMinMs = c.gapMaxMs = c.ritmoMs;
     c.probPausaLarga = 0;
     if (vacio('PROG_PROB_DIA_INACTIVO')) c.probDiaInactivo = 0;
     if (vacio('PROG_MAX_DIAS_INACTIVOS_SEMANA')) c.maxDiasInactivosSemana = 0;
     if (vacio('PROG_ARRANQUE_MAX_MIN')) c.arranqueMaxMs = 0;
-    if (vacio('PROG_ENVIOS_DIA_MAX')) c.enviosDiaMax = Math.max(1, Math.floor(((c.horaHasta - c.horaDesde) * 60) / ritmoMin));
+    if (vacio('PROG_ENVIOS_DIA_MAX')) c.enviosDiaMax = Math.max(1, Math.floor(((c.horaHasta - c.horaDesde) * 60) / ritmoMin)) * c.porTurno;
     if (vacio('PROG_ENVIOS_DIA_MIN')) c.enviosDiaMin = c.enviosDiaMax;
   }
   return normalizar(c);
@@ -107,7 +111,11 @@ export function leerConfigProgramador(env = process.env) {
 export function normalizar(c) {
   const r = { ...c };
   r.cicloMs = Math.max(1, Math.round(r.cicloMs));
-  r.maxPorVentana = Math.min(TOPE_DURO_POR_VENTANA, Math.max(1, Math.floor(r.maxPorVentana)));
+  // El tope duro de 2/hora solo se sube con ritmo fijo: porTurno x turnos por hora (30 min y 2 por turno = 4/hora).
+  r.porTurno = r.ritmoMs > 0 ? Math.max(1, Math.floor(Number(r.porTurno) || 1)) : 1;
+  r.pausaParMs = Math.max(0, Number(r.pausaParMs) || 0);
+  const techo = r.ritmoMs > 0 ? Math.max(TOPE_DURO_POR_VENTANA, r.porTurno * Math.ceil(VENTANA_MS / r.ritmoMs)) : TOPE_DURO_POR_VENTANA;
+  r.maxPorVentana = Math.min(techo, Math.max(1, Math.floor(r.maxPorVentana)));
   r.enviosDiaMin = Math.max(1, Math.floor(r.enviosDiaMin));
   r.enviosDiaMax = Math.max(r.enviosDiaMin, Math.floor(r.enviosDiaMax));
   r.probDiaInactivo = Math.min(1, Math.max(0, r.probDiaInactivo));
@@ -512,6 +520,20 @@ export function crearProgramador(o = {}) {
     return { plan, nuevo: true };
   }
 
+  /**
+   * Ritmo fijo con varios videos por turno: tras el 1.o del turno sigue el 2.o casi de inmediato (pausa corta); tras el ultimo del
+   * turno se espera hasta inicio-del-turno + ritmo. Sin ritmo fijo devuelve null y manda la espera clasica.
+   */
+  function siguienteSalidaFija(inicio, fin) {
+    if (!(cfg.ritmoMs > 0)) return null;
+    const previa = datos.estado.salva;
+    const mismo = previa && previa.hechos < cfg.porTurno && inicio - previa.inicio < cfg.ritmoMs;
+    const salva = mismo ? { inicio: previa.inicio, hechos: previa.hechos + 1 } : { inicio, hechos: 1 };
+    datos.estado.salva = salva;
+    if (salva.hechos < cfg.porTurno) return fin + cfg.pausaParMs;
+    return Math.max(salva.inicio + cfg.ritmoMs + MARGEN_RITMO_MS, fin);
+  }
+
   function siguienteEspera() {
     if (cfg.ritmoMs > 0) return cfg.ritmoMs;   // ritmo fijo: sin sesgo, sin pausa larga, sin jitter
     // Sesgo a esperas cortas con cola larga + pausa larga ocasional + jitter de segundos: sin intervalos repetitivos.
@@ -651,10 +673,10 @@ export function crearProgramador(o = {}) {
     } else if (cfg.fallosNoConsumenCupo && ningunaOk) {
       // Nada salio publicado: no hay motivo para la pausa "humana" larga; solo la separacion minima, y no gasta cupo del dia.
       datos.estado.fallidas = [...(datos.estado.fallidas || []), inicio].filter((t) => t > inicio - 48 * HORA);
-      datos.estado.proximaEjecucionMin = cfg.ritmoMs > 0 ? Math.max(inicio + cfg.ritmoMs + MARGEN_RITMO_MS, fin) : fin + cfg.gapMinMs;
+      datos.estado.proximaEjecucionMin = siguienteSalidaFija(inicio, fin) ?? fin + cfg.gapMinMs;
     } else {
       // Ritmo fijo: el siguiente turno cuenta desde el INICIO de este (si publicar tardo 8 min, no se corre el reloj 8 min).
-      datos.estado.proximaEjecucionMin = cfg.ritmoMs > 0 ? Math.max(inicio + cfg.ritmoMs + MARGEN_RITMO_MS, fin) : fin + siguienteEspera();
+      datos.estado.proximaEjecucionMin = siguienteSalidaFija(inicio, fin) ?? fin + siguienteEspera();
     }
     await guardarJob(job);
     await persistir('agregarHistorial', entrada);
@@ -1290,6 +1312,7 @@ export function crearProgramador(o = {}) {
     const mapa = {};
     const colocados = {};
     let t = Math.max(ms, datos.estado.proximaEjecucionMin || 0);
+    let idx = 0;
     for (const j of cola) {
       let s = Math.max(t, Date.parse(j.scheduledAt) || 0);
       for (let i = 0; i < 400; i++) {
@@ -1304,7 +1327,10 @@ export function crearProgramador(o = {}) {
       }
       mapa[j.id] = s;
       colocados[fechaLocal(s)] = (colocados[fechaLocal(s)] || 0) + 1;
-      t = s + paso;
+      // Con varios por turno, el siguiente del mismo turno va a +pausa; el resto, al turno siguiente.
+      const enTurno = cfg.ritmoMs > 0 && cfg.porTurno > 1 ? (idx % cfg.porTurno) + 1 : 1;
+      t = cfg.ritmoMs > 0 && cfg.porTurno > 1 && enTurno < cfg.porTurno ? s + cfg.pausaParMs : (cfg.ritmoMs > 0 ? s - (enTurno - 1) * cfg.pausaParMs + paso : s + paso);
+      idx++;
     }
     return mapa;
   }

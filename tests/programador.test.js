@@ -105,10 +105,13 @@ function mongoFalso({ fallarConexion = false } = {}) {
 test('el tope de 2 ejecuciones por hora no se puede subir por configuracion', () => {
   assert.equal(TOPE_DURO_POR_VENTANA, 2);
   assert.equal(VENTANA_MS, HORA);
-  assert.equal(leerConfigProgramador({ PROG_MAX_POR_HORA: '10' }).maxPorVentana, 2);
-  assert.equal(leerConfigProgramador({}).maxPorVentana, 2);
-  assert.equal(leerConfigProgramador({ PROG_MAX_POR_HORA: '1' }).maxPorVentana, 1);
-  const c = normalizar({ ...leerConfigProgramador({}), maxPorVentana: 99, enviosDiaMin: 0, enviosDiaMax: -3, gapMinMs: 10, gapMaxMs: 5, horaDesde: 20, horaHasta: 3 });
+  const clasico = { PROG_RITMO_MIN: '0' };   // sin ritmo fijo el tope sigue siendo 2/hora
+  assert.equal(leerConfigProgramador({ ...clasico, PROG_MAX_POR_HORA: '10' }).maxPorVentana, 2);
+  assert.equal(leerConfigProgramador(clasico).maxPorVentana, 2);
+  assert.equal(leerConfigProgramador({ ...clasico, PROG_MAX_POR_HORA: '1' }).maxPorVentana, 1);
+  // con ritmo fijo el techo es (videos por turno) x (turnos por hora): 2 x 2 = 4, nunca mas aunque se pida 10
+  assert.equal(leerConfigProgramador({ PROG_MAX_POR_HORA: '10' }).maxPorVentana, 4);
+  const c = normalizar({ ...leerConfigProgramador(clasico), maxPorVentana: 99, enviosDiaMin: 0, enviosDiaMax: -3, gapMinMs: 10, gapMaxMs: 5, horaDesde: 20, horaHasta: 3 });
   assert.equal(c.maxPorVentana, 2);
   assert.equal(c.enviosDiaMin, 1);
   assert.ok(c.enviosDiaMax >= c.enviosDiaMin);
