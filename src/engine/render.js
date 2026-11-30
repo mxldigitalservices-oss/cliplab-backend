@@ -301,6 +301,39 @@ export async function renderizarClip(opciones) {
     throw fallo;
   }
 
+  const bannerSeg = Number(process.env.BANNER_FINAL_SEG || 0);
+  const bannerRuta = process.env.BANNER_FINAL_RUTA || (process.env.BANNER_FINAL_SOLO_PROPIO === "true" && logoPropio ? logoPropio.ruta : "");
+  if (bannerSeg > 0 && bannerRuta) {
+    try {
+      await fs.access(bannerRuta);
+      const baseMed = await medirSalida(salida);
+      const durTotal = Number(baseMed.duracion || salidaTotal || 0);
+      const inicioBanner = Math.max(0, durTotal - bannerSeg);
+      const tempOutro = salida + ".outro.mp4";
+      const esAnimado = /\.(gif|webp|mp4|mov|webm)$/i.test(bannerRuta);
+      const ffArgs = [
+        "-y",
+        "-i", salida,
+        ...(esAnimado ? ["-stream_loop", "-1", "-i", bannerRuta] : ["-loop", "1", "-i", bannerRuta]),
+        "-filter_complex",
+        `[1:v]scale=${Math.round(ANCHO * 0.92)}:-2,format=rgba[bnr];[0:v][bnr]overlay=x=(W-w)/2:y=H-h-80:enable='gte(t,${inicioBanner.toFixed(2)})':shortest=1,format=yuv420p[vout]`,
+        "-map", "[vout]",
+        "-map", "0:a?",
+        "-c:v", "libx264",
+        "-preset", preset,
+        "-crf", "22",
+        "-c:a", "copy",
+        "-movflags", "+faststart",
+        tempOutro,
+      ];
+      await run(config.ffmpegPath, ffArgs, { timeoutMs: 180 * 1000 });
+      await fs.rename(tempOutro, salida);
+    } catch (e) {
+      await fs.rm(salida + ".outro.mp4", { force: true }).catch(() => {});
+      logger.warn("No se pudo aplicar banner final, se conserva clip base", { error: e.message });
+    }
+  }
+
   if (onProgreso) onProgreso(1);
   const info = await fs.stat(salida);
   const medido = await medirSalida(salida);
