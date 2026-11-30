@@ -30,7 +30,7 @@ export const config = Object.freeze({
   whisperPath: process.env.WHISPER_PATH || 'whisper-cli',
   // Linux/Docker (Railway): /opt/whisper/modelo.bin. Windows: <proyecto>\\models\\whisper\\modelo.bin (o define WHISPER_MODEL).
   whisperModel: process.env.WHISPER_MODEL || (process.platform === 'win32' ? path.join(raiz, 'models', 'whisper', 'modelo.bin') : '/opt/whisper/modelo.bin'),
-  whisperLang: process.env.WHISPER_LANG || 'auto',
+  whisperLang: process.env.WHISPER_LANG || 'es',
 
   fontsDir: process.env.FONTS_DIR || path.join(raiz, 'fonts'),
   subtitleFont: process.env.SUBTITLE_FONT || 'Anton',

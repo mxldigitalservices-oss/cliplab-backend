@@ -437,7 +437,7 @@ export function crearGestorEnVivo(deps = {}) {
       ], { timeoutMs: 60000, signal });
       const hilos = Math.max(1, Math.min(o.asrHilos, Number(d.config.cpuThreads) || o.asrHilos));
       const r = await d.run(d.config.whisperPath, [
-        '-m', d.config.whisperModel, '-f', wav, '-l', d.config.whisperLang || 'auto',
+        '-m', d.config.whisperModel, '-f', wav, '-l', d.config.whisperLang || 'es',
         '-t', String(hilos), '-bs', '1', '-nt', '-np',
       ], { timeoutMs: o.asrTimeoutMs, signal });
       s.fallosAsr = 0;

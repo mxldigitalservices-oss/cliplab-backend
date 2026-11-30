@@ -42,7 +42,23 @@ export function parsearPalabras(json) {
     prefijo = '';
   }
 
-  return palabras;
+  const filtradas = [];
+  let ultimoNorm = '';
+  let repetidas = 0;
+  for (const item of palabras) {
+    const limpio = String((item && item.texto) || '').trim();
+    if (/[㐀-鿿豈-﫿]/.test(limpio)) continue;
+    const norm = limpio.toLowerCase().replace(/[^p{L}p{N}]+/gu, '');
+    if (norm && norm === ultimoNorm) {
+      repetidas += 1;
+      if (repetidas >= 2) continue;
+    } else {
+      ultimoNorm = norm;
+      repetidas = 0;
+    }
+    filtradas.push(item);
+  }
+  return filtradas;
 }
 
 let avisoSinWhisper = false;
