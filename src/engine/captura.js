@@ -1,0 +1,163 @@
+
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { planCortes } from './captura-cortes.js';
+import { borrarArchivo } from './captura-limpieza.js';
+
+export const TEMATICAS_DEF = {
+  deportes: ['resumen goles highlights', 'mejores jugadas deportes'],
+  noticias: ['noticias de ultima hora', 'noticiero resumen del dia'],
+  espectaculos: ['espectaculos farandula noticias', 'entrevista artista'],
+};
+
+export function leerTematicas(env = process.env) {
+  try {
+    if (env.CAPTURA_TEMATICAS) return JSON.parse(env.CAPTURA_TEMATICAS);
+  } catch (_) { /* usa defecto */ }
+  return TEMATICAS_DEF;
+}
+
+// deps: { buscador, descargador, cortador, evaluador, repo, raices, rm, log, config }
+// buscador.buscar({ q, vivo, max }) -> [{ id, url, titulo, vivo }]
+// buscador.estado?() -> { frenado: bool }
+// buscador.tendencias?(tema) -> [consulta, ...] (dinamicas; opcional, se anteponen a las fijas)
+// descargador.descargar({ url, vivo }) -> { archivo, duracion }
+// cortador.cortar(archivoFuente, { inicio, duracion, indice, fuenteId }) -> rutaClip
+// evaluador.evaluar(rutaClip, corte) -> { ok, puntaje }
+export function crearCaptura(deps) {
+  const {
+    buscador, descargador, cortador, evaluador, repo, raices,
+    rm, log = () => {},
+  } = deps;
+  const cfg = {
+    maxListos: 12,        // contrapresion: no captura si ya hay muchos 'listo'
+    fuentesPorCiclo: 2,
+    durMin: 20,
+    durMax: 45,
+    ...(deps.config || {}),
+  };
+  let ocupado = false;
+  const estado = { ultimo: null, ciclos: 0, clipsCreados: 0, cortesDescartados: 0 };
+
+  async function borrar(ruta) {
+    try { await borrarArchivo(ruta, raices, rm); } catch (e) {
+      log('captura.borrar.error', { ruta, error: e.message });
+    }
+  }
+
+  async function procesarFuente(fuente, tema, origen) {
+    const id = String(fuente.id);
+    const r = { fuenteId: id, creados: 0, descartados: 0, motivo: null };
+    let dl = null;
+    try {
+      dl = await descargador.descargar({ url: fuente.url, vivo: !!fuente.vivo });
+      const plan = planCortes(dl.duracion, cfg);
+      if (!plan.length) { r.motivo = 'fuente_corta'; return r; }
+      for (const corte of plan) {
+        let ruta = null;
+        try {
+          ruta = await cortador.cortar(dl.archivo, { ...corte, fuenteId: id });
+          const ev = await evaluador.evaluar(ruta, corte);
+          if (!ev || !ev.ok) {
+            await borrar(ruta);
+            r.descartados++;
+            continue;
+          }
+          await repo.insertarClip({
+            id: randomUUID(),
+            estado: 'listo',
+            url: `/clips/${path.basename(ruta)}`,
+            creadoEn: new Date().toISOString(),
+            origen: origen === 'enlace' ? 'enlace' : 'captura',
+            tema,
+            fuenteId: id,
+            titulo: fuente.titulo || '',
+            corte: corte.indice,
+            puntaje: ev.puntaje ?? null,
+          });
+          r.creados++;
+        } catch (e) {
+          if (ruta) await borrar(ruta);
+          r.descartados++;
+          log('captura.corte.error', { fuente: id, corte: corte.indice, error: e.message });
+        }
+      }
+      if (!r.creados) r.motivo = 'sin_cortes_buenos';
+      return r;
+    } catch (e) {
+      r.motivo = 'error';
+      log('captura.fuente.error', { fuente: id, error: e.message });
+      return r;
+    } finally {
+      if (dl && dl.archivo) await borrar(dl.archivo); // la fuente completa nunca se conserva
+      await repo.marcarFuente(id, { tema, origen, creados: r.creados, motivo: r.motivo });
+      estado.clipsCreados += r.creados;
+      if (r.creados && deps.alCapturar) {
+        try { await deps.alCapturar(r); } catch (e) { log('captura.alCapturar.error', { error: e.message }); }
+      }
+      estado.cortesDescartados += r.descartados;
+    }
+  }
+
+  async function exclusivo(fn) {
+    if (ocupado) return { omitido: 'ocupado' };
+    ocupado = true;
+    try { return await fn(); } finally { ocupado = false; }
+  }
+
+  // Busqueda automatica por tematica (vivo + grabado).
+  async function capturarTematica(tema, { max = cfg.fuentesPorCiclo } = {}) {
+    return exclusivo(async () => {
+      const fijas = leerTematicas()[tema];
+      if (!fijas) return { omitido: 'tematica_desconocida', tema };
+      if (buscador.estado && (buscador.estado() || {}).frenado) return { omitido: 'youtube_frenado' };
+      if ((await repo.contarListos()) >= cfg.maxListos) return { omitido: 'cola_llena' };
+
+      let dinamicas = [];
+      if (buscador.tendencias) {
+        try { dinamicas = (await buscador.tendencias(tema)) || []; } catch (e) {
+          log('captura.tendencias.error', { tema, error: e.message });
+        }
+      }
+      const consultas = [...dinamicas.slice(0, 3), ...fijas];
+      const q = consultas[estado.ciclos % consultas.length];
+      estado.ciclos++;
+      const salida = [];
+      for (const vivo of [true, false]) {
+        if (salida.length >= max) break;
+        let items = [];
+        try { items = (await buscador.buscar({ q, vivo, max: max * 3 })) || []; } catch (e) {
+          log('captura.buscar.error', { tema, vivo, error: e.message });
+        }
+        for (const it of items) {
+          if (salida.length >= max) break;
+          if (!it || !it.id || (await repo.fuenteVista(String(it.id)))) continue;
+          salida.push(await procesarFuente({ ...it, vivo }, tema, 'busqueda'));
+        }
+      }
+      estado.ultimo = { tema, q, ts: new Date().toISOString(), fuentes: salida.length };
+      log('captura.tematica', { tema, q, fuentes: salida.length });
+      return { tema, q, fuentes: salida };
+    });
+  }
+
+  // Enlace directo opcional. force=true permite reprocesar una fuente ya vista.
+  async function capturarEnlace({ url, id, titulo, vivo = false, tema = 'manual', force = false }) {
+    if (!url) throw new Error('url requerida');
+    return exclusivo(async () => {
+      const fid = String(id || url);
+      if (!force && (await repo.fuenteVista(fid))) return { omitido: 'ya_vista', fuenteId: fid };
+      const r = await procesarFuente({ id: fid, url, titulo, vivo }, tema, 'enlace');
+      log('captura.enlace', r);
+      return r;
+    });
+  }
+
+  async function capturarTodas() {
+    const out = [];
+    for (const tema of Object.keys(leerTematicas())) out.push(await capturarTematica(tema));
+    return out;
+  }
+
+  return { capturarTematica, capturarEnlace, capturarTodas, estado: () => ({ ...estado, ocupado }), procesarFuente };
+}

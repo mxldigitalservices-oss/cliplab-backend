@@ -11,8 +11,10 @@ import limpiezaRoutes from './limpieza.js';
 import { routerConexiones, routerPublicar } from './instagram.js';
 import seriesRoutes from './series.js';
 import youtubeRoutes from './youtube.js';
+import capturaRoutes from './captura-montaje.js';
 
 const router = Router();
+router.use('/api/captura', capturaRoutes);
 
 router.get('/api', (req, res) => {
   res.status(200).json({
