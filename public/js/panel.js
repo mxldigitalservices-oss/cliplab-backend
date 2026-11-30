@@ -97,6 +97,82 @@ function renderResumen() {
   const { resumen, clips } = estado.datos;
   $('kpis').innerHTML = V.renderKpis(resumen.kpis);
   $('trabajos-activos').innerHTML = V.renderTrabajos(resumen.trabajosActivos);
+  {
+    let box = document.getElementById("radar-mini-panel");
+    if (!box && $('trabajos-activos') && $('trabajos-activos').parentElement) {
+      box = document.createElement("div");
+      box.id = "radar-mini-panel";
+      box.style.cssText = "margin-top:12px;padding:10px 12px;border:1px solid #2b3348;border-radius:8px;background:#111622;color:#dce4f5;font-size:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;";
+      $('trabajos-activos').parentElement.insertBefore(box, $('trabajos-activos').nextSibling);
+    }
+    if (box) {
+      const cap = window.__radarEstado || {};
+      const ult = cap.ultimaBusqueda || (cap.buscador && cap.buscador.ultimaBusqueda) || null;
+      const activoTxt = cap.ok === false ? ("Aviso: " + (cap.error || "desactivada")) : (cap.activo || cap.ciclos > 0 ? "Activo" : "Listo / En espera");
+      const ultHora = cap.ultimo ? new Date(cap.ultimo).toLocaleTimeString() : "Sin ciclo aún";
+      const busqTxt = ult
+        ? `${ult.q || "-"} (${ult.vivo ? "en vivo" : "grabado"}) · ${ult.encontrados ?? ult.totalCrudos ?? 0} videos`
+        : "Aún no reporta consulta";
+      box.innerHTML = `
+        <div>
+          <strong>Auto-Radar:</strong> ${activoTxt} · <strong>Último ciclo:</strong> ${ultHora} · <strong>Clips creados:</strong> ${cap.clipsCreados ?? 0}<br>
+          <span style="opacity:.85;"><strong>Última búsqueda:</strong> ${busqTxt}</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="sel-radar-tema" class="entrada" style="padding:4px 8px;font-size:12px;">
+            <option value="noticias politica">Noticias / Política (FB)</option>
+            <option value="fitness chisme viral">Fitness / Chisme (IG)</option>
+          </select>
+          <button id="btn-radar-buscar-ahora" type="button" class="btn">Buscar ahora</button>
+        </div>
+      `;
+      if (!window.__radarPolled) {
+        window.__radarPolled = true;
+        const refrescarRadar = async () => {
+          try {
+            const r = await fetch("/api/captura/estado");
+            window.__radarEstado = await r.json();
+            if (vista === "resumen") {
+              const b = document.getElementById("radar-mini-panel");
+              const c = window.__radarEstado || {};
+              const u = c.ultimaBusqueda || (c.buscador && c.buscador.ultimaBusqueda) || null;
+              const act = c.ok === false ? ("Aviso: " + (c.error || "desactivada")) : (c.activo || c.ciclos > 0 ? "Activo" : "Listo / En espera");
+              const hr = c.ultimo ? new Date(c.ultimo).toLocaleTimeString() : "Sin ciclo aún";
+              const bq = u ? `${u.q || "-"} (${u.vivo ? "en vivo" : "grabado"}) · ${u.encontrados ?? u.totalCrudos ?? 0} videos` : "Aún no reporta consulta";
+              if (b && b.firstElementChild) {
+                b.firstElementChild.innerHTML = `<strong>Auto-Radar:</strong> ${act} · <strong>Último ciclo:</strong> ${hr} · <strong>Clips creados:</strong> ${c.clipsCreados ?? 0}<br><span style="opacity:.85;"><strong>Última búsqueda:</strong> ${bq}</span>`;
+              }
+            }
+          } catch (_) {}
+        };
+        refrescarRadar();
+        setInterval(refrescarRadar, 15000);
+      }
+      const btn = document.getElementById("btn-radar-buscar-ahora");
+      if (btn && !btn.dataset.bound) {
+        btn.dataset.bound = "1";
+        btn.addEventListener("click", async () => {
+          const temaSel = (document.getElementById("sel-radar-tema") || {}).value || "noticias politica";
+          btn.disabled = true;
+          btn.textContent = "Buscando...";
+          try {
+            const resp = await fetch("/api/captura/tematica", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ tema: temaSel, max: 4 })
+            });
+            window.__radarEstado = await resp.json();
+            if (typeof cargarEstado === "function") await cargarEstado();
+          } catch (e) {
+            window.__radarEstado = { ok: false, error: e.message };
+          }
+          btn.disabled = false;
+          btn.textContent = "Buscar ahora";
+          renderResumen();
+        });
+      }
+    }
+  }
   let radarBox = document.getElementById("radar-mini-panel");
   if (!radarBox && $('trabajos-activos') && $('trabajos-activos').parentElement) {
     radarBox = document.createElement("div");
