@@ -207,7 +207,7 @@ export function resumenCalendario(cal, ahoraMs = Date.now()) {
   if (!cal || !cal.total) return 'Sin turnos asignados';
   const p = cal.proximo;
   const partes = [cal.total + (cal.total === 1 ? ' turno' : ' turnos')];
-  if (p && p.fecha) partes.push('próximo ' + etiquetaDia(p.fecha) + ' ' + p.hora + (Number.isFinite(p.enMinutos) ? ' (' + enRelativo(Date.parse(p.scheduledAt), ahoraMs) + ')' : ''));
+  if (p && p.fecha) partes.push('próximo ' + etiquetaDia(p.fecha) + ' ' + p.hora + (Number.isFinite(p.enMinutos) ? ' (' + enRelativo(Date.parse(p.estimadoEn || p.scheduledAt), ahoraMs) + ')' : ''));
   return partes.join(' · ');
 }
 

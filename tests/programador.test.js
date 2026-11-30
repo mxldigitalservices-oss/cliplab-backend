@@ -9,6 +9,7 @@ process.env.TMP_DIR = path.join(raiz, 'tmp');
 process.env.DATA_DIR = path.join(raiz, 'datos');
 process.env.CLIPS_DIR = path.join(raiz, 'clips');
 process.env.LOG_LEVEL = 'error';
+process.env.PROG_RITMO_MIN = '0';   // estas pruebas fijan el ritmo irregular clasico; el ritmo fijo de 30 min tiene sus propias pruebas
 delete process.env.MONGODB_URI;
 
 const { crearProgramador, leerConfigProgramador, normalizar, VENTANA_MS, TOPE_DURO_POR_VENTANA } = await import('../src/engine/programador.js');

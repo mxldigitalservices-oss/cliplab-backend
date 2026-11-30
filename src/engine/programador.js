@@ -41,6 +41,8 @@ const MIN = 60 * 1000;
 const HORA = 60 * MIN;
 const DIA = 24 * HORA;
 const MAX_JOBS_MEMORIA = 1000;
+// Margen sobre el ritmo fijo: dos salidas a exactamente 30 min dejarian 3 dentro de una hora cerrada y chocarian con el tope duro de 2/hora.
+const MARGEN_RITMO_MS = 2000;
 const MAX_HISTORIAL = 500;
 
 const num = (valor, porDefecto) => {
@@ -50,7 +52,7 @@ const num = (valor, porDefecto) => {
 
 /** Config por defecto desde variables de entorno (PROG_*). Siempre pasa por normalizar(). */
 export function leerConfigProgramador(env = process.env) {
-  return normalizar({
+  const c = {
     cicloMs: num(env.PROG_CICLO_SEG, 30) * 1000,
     maxPorVentana: num(env.PROG_MAX_POR_HORA, TOPE_DURO_POR_VENTANA),
     enviosDiaMin: num(env.PROG_ENVIOS_DIA_MIN, 1),
@@ -82,7 +84,23 @@ export function leerConfigProgramador(env = process.env) {
     vencidoToleranciaMs: num(env.PROG_VENCIDO_TOLERANCIA_MIN, 60) * MIN,
     // Un intento que no publico NADA (todas las redes fallaron) no gasta cupo diario y solo espera la separacion minima.
     fallosNoConsumenCupo: !/^(0|false|no|off)$/i.test(String(env.PROG_FALLOS_NO_CONSUMEN_CUPO ?? 'on').trim()),
-  });
+  };
+  // RITMO FIJO (por defecto 30 min; PROG_RITMO_MIN=0 vuelve al ritmo irregular clasico): una salida cada N minutos durante todo el
+  // horario, sin pausas largas, sin dias inactivos sorteados y sin arranque aleatorio. 30 min = 2 por hora, justo el tope duro.
+  // El cupo diario pasa a ser la capacidad del horario salvo que PROG_ENVIOS_DIA_MAX lo fije expresamente.
+  const ritmoMin = Math.max(0, num(env.PROG_RITMO_MIN, 30));
+  if (ritmoMin > 0) {
+    const vacio = (k) => env[k] === undefined || env[k] === '';
+    c.ritmoMs = ritmoMin * MIN;
+    c.gapMinMs = c.gapMaxMs = c.ritmoMs;
+    c.probPausaLarga = 0;
+    if (vacio('PROG_PROB_DIA_INACTIVO')) c.probDiaInactivo = 0;
+    if (vacio('PROG_MAX_DIAS_INACTIVOS_SEMANA')) c.maxDiasInactivosSemana = 0;
+    if (vacio('PROG_ARRANQUE_MAX_MIN')) c.arranqueMaxMs = 0;
+    if (vacio('PROG_ENVIOS_DIA_MAX')) c.enviosDiaMax = Math.max(1, Math.floor(((c.horaHasta - c.horaDesde) * 60) / ritmoMin));
+    if (vacio('PROG_ENVIOS_DIA_MIN')) c.enviosDiaMin = c.enviosDiaMax;
+  }
+  return normalizar(c);
 }
 
 /** Sanea la config: el tope de 2/hora NUNCA se puede superar, y los rangos quedan coherentes. */
@@ -97,6 +115,7 @@ export function normalizar(c) {
   r.horaDesde = Math.min(23, Math.max(0, r.horaDesde));
   r.horaHasta = Math.min(24, Math.max(r.horaDesde + 1, r.horaHasta));
   r.arranqueMaxMs = Math.max(0, r.arranqueMaxMs);
+  r.ritmoMs = Math.max(0, Number(r.ritmoMs) || 0);
   r.gapMinMs = Math.max(0, r.gapMinMs);
   r.gapMaxMs = Math.max(r.gapMinMs, r.gapMaxMs);
   r.probPausaLarga = Math.min(1, Math.max(0, r.probPausaLarga));
@@ -494,6 +513,7 @@ export function crearProgramador(o = {}) {
   }
 
   function siguienteEspera() {
+    if (cfg.ritmoMs > 0) return cfg.ritmoMs;   // ritmo fijo: sin sesgo, sin pausa larga, sin jitter
     // Sesgo a esperas cortas con cola larga + pausa larga ocasional + jitter de segundos: sin intervalos repetitivos.
     let espera = cfg.gapMinMs + (cfg.gapMaxMs - cfg.gapMinMs) * Math.pow(azar(), 1.3);
     if (azar() < cfg.probPausaLarga) espera += cfg.pausaLargaMinMs + (cfg.pausaLargaMaxMs - cfg.pausaLargaMinMs) * azar();
@@ -631,9 +651,10 @@ export function crearProgramador(o = {}) {
     } else if (cfg.fallosNoConsumenCupo && ningunaOk) {
       // Nada salio publicado: no hay motivo para la pausa "humana" larga; solo la separacion minima, y no gasta cupo del dia.
       datos.estado.fallidas = [...(datos.estado.fallidas || []), inicio].filter((t) => t > inicio - 48 * HORA);
-      datos.estado.proximaEjecucionMin = fin + cfg.gapMinMs;
+      datos.estado.proximaEjecucionMin = cfg.ritmoMs > 0 ? Math.max(inicio + cfg.ritmoMs + MARGEN_RITMO_MS, fin) : fin + cfg.gapMinMs;
     } else {
-      datos.estado.proximaEjecucionMin = fin + siguienteEspera();
+      // Ritmo fijo: el siguiente turno cuenta desde el INICIO de este (si publicar tardo 8 min, no se corre el reloj 8 min).
+      datos.estado.proximaEjecucionMin = cfg.ritmoMs > 0 ? Math.max(inicio + cfg.ritmoMs + MARGEN_RITMO_MS, fin) : fin + siguienteEspera();
     }
     await guardarJob(job);
     await persistir('agregarHistorial', entrada);
@@ -1257,6 +1278,37 @@ export function crearProgramador(o = {}) {
     return null;
   }
 
+  /**
+   * Hora ESTIMADA de salida de cada trabajo en cola (mapa id -> ms), siguiendo el ritmo, el horario y el cupo del dia.
+   * Los trabajos "por ritmo" nacen con scheduledAt = hora de encolado (19:12, 19:12, 19:14...), que no es cuando saldran:
+   * el calendario muestra esta proyeccion para que los turnos nunca se vean amontonados.
+   */
+  function proyectarCola(ms = ahora()) {
+    const paso = cfg.ritmoMs > 0 ? cfg.ritmoMs + MARGEN_RITMO_MS : Math.round((cfg.gapMinMs + cfg.gapMaxMs) / 2);
+    const cola = datos.jobs.filter((j) => j.status === 'queued').sort((a, b) => (Date.parse(a.scheduledAt) || 0) - (Date.parse(b.scheduledAt) || 0));
+    const fallidas = cfg.fallosNoConsumenCupo ? (datos.estado.fallidas || []) : [];
+    const mapa = {};
+    const colocados = {};
+    let t = Math.max(ms, datos.estado.proximaEjecucionMin || 0);
+    for (const j of cola) {
+      let s = Math.max(t, Date.parse(j.scheduledAt) || 0);
+      for (let i = 0; i < 400; i++) {
+        const h = horaLocal(s);
+        if (h < cfg.horaDesde) { s = inicioDiaLocal(s) + cfg.horaDesde * HORA; continue; }
+        if (h >= cfg.horaHasta) { s = inicioDiaLocal(s) + DIA + cfg.horaDesde * HORA; continue; }
+        const f = fechaLocal(s);
+        const plan = datos.estado.planes[f];
+        const hechos = Math.max(0, datos.estado.ejecuciones.filter((e) => fechaLocal(e) === f).length - fallidas.filter((e) => fechaLocal(e) === f).length) + (colocados[f] || 0);
+        if ((plan && !plan.activo) || hechos >= (plan ? plan.objetivo : cfg.enviosDiaMax)) { s = inicioDiaLocal(s) + DIA + cfg.horaDesde * HORA; continue; }
+        break;
+      }
+      mapa[j.id] = s;
+      colocados[fechaLocal(s)] = (colocados[fechaLocal(s)] || 0) + 1;
+      t = s + paso;
+    }
+    return mapa;
+  }
+
   function estadoActual() {
     const ms = ahora();
     const plan = datos.estado.planes[fechaLocal(ms)] || null;
@@ -1360,7 +1412,7 @@ export function crearProgramador(o = {}) {
     };
   }
 
-  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, registrarDiagnostico, registrarEnvioDirecto, alTerminar: (fn) => { gancho = typeof fn === 'function' ? fn : null; }, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, purgarInvalidos, reajustarVencidos, recalcularCola, cancelarDeClip, config: cfg };
+  return { iniciar, autoarrancar, detener, cargar, tick, motivoEspera, encolar, encolarLote, autoprogramar, archivarCaducadas, consultarCodigo, registrarDiagnostico, registrarEnvioDirecto, alTerminar: (fn) => { gancho = typeof fn === 'function' ? fn : null; }, cancelar, reintentar, obtener, listar, historial, estado: estadoActual, reconectarMongo, sonda, purgarInvalidos, reajustarVencidos, recalcularCola, cancelarDeClip, proyectarCola, config: cfg };
 }
 
 export const programador = crearProgramador();

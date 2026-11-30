@@ -70,7 +70,7 @@ test('En Vivo: iniciar valida la URL y devuelve 202; marcar, auto y detener dele
     const ok = await pedir('/api/panel/envivo/iniciar', 'POST', { url: 'https://www.youtube.com/watch?v=abc', auto: true });
     assert.equal(ok.status, 202);
     assert.equal(ok.cuerpo.sesion.estado, 'iniciando');
-    assert.deepEqual(g.llamadas.at(-1), ['iniciar', 'https://www.youtube.com/watch?v=abc', { auto: true }]);
+    assert.deepEqual(g.llamadas.at(-1), ['iniciar', 'https://www.youtube.com/watch?v=abc', { auto: true, tipo: 'tendencia', colaborador: null }]);
     assert.equal((await pedir('/api/panel/envivo/marcar', 'POST', { segundos: 60 })).status, 201);
     assert.deepEqual(g.llamadas.at(-1), ['marcar', { segundosAtras: 60, origen: 'manual' }]);
     assert.equal((await pedir('/api/panel/envivo/auto', 'POST', { activo: true })).cuerpo.sesion.auto, true);

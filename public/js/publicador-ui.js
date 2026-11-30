@@ -322,7 +322,7 @@ export function montarPublicador(raiz, opciones = {}) {
           el("td", {}, t.redes.map((r) => el("span", { class: "pub-chip", text: nombreRed(r) }))),
           el("td", {}, t.publication_code ? el("span", { class: "pub-cod", title: t.publication_code, text: codigoCorto(t.publication_code) }) : "—"),
           el("td", {}, el("span", { class: `pub-cuando ${t.estado === "vencido" ? "espera" : t.estado === "publicando" ? "ahora" : t.estado === "reintento" ? "espera" : "prog"}`, text: etiquetaTurno(t.estado) }),
-            el("small", { text: etiquetaOrigen(t.origen) + (Number.isFinite(t.enMinutos) && t.estado === "programado" ? " · " + enRelativo(Date.parse(t.scheduledAt)) : "") + (t.error ? " · " + String(t.error).slice(0, 80) : "") })))))));
+            el("small", { text: etiquetaOrigen(t.origen) + (t.proyectado ? " (estimado)" : "") + (Number.isFinite(t.enMinutos) && t.estado === "programado" ? " · " + enRelativo(Date.parse(t.estimadoEn || t.scheduledAt)) : "") + (t.error ? " · " + String(t.error).slice(0, 80) : "") })))))));
     }
     calWrap.replaceChildren(...partes);
   }

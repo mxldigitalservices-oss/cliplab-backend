@@ -41,15 +41,20 @@ export function origenDeFecha(job) {
  * @param {object} [o]         { ahora (ms), utcOffsetHoras, autoprogramar }
  * @returns {{ zona:string, total:number, proximo:object|null, turnos:object[], porDia:Array<{fecha:string, turnos:object[]}>, autoprogramar:boolean }}
  */
-export function construirCalendario(jobs, { ahora = Date.now(), utcOffsetHoras = 0, autoprogramar = false } = {}) {
+export function construirCalendario(jobs, { ahora = Date.now(), utcOffsetHoras = 0, autoprogramar = false, proyeccion = null } = {}) {
   const activos = (Array.isArray(jobs) ? jobs : [])
     .filter((j) => j && (j.status === 'queued' || j.status === 'running'))
-    .map((j) => ({ j, t: Date.parse(j.scheduledAt) }))
+    // Un turno "por ritmo" (sin fecha propia) se ubica en su hora ESTIMADA de salida, no en la hora en que se encolo.
+    .map((j) => {
+      const real = Date.parse(j.scheduledAt);
+      const est = proyeccion && j.status === 'queued' && origenDeFecha(j) === 'cola' ? proyeccion[j.id] : undefined;
+      return { j, t: Number.isFinite(est) ? est : real, proyectado: Number.isFinite(est) };
+    })
     .sort((a, b) => (a.j.status === 'running' ? -1 : 0) - (b.j.status === 'running' ? -1 : 0) || (Number.isFinite(a.t) ? a.t : Infinity) - (Number.isFinite(b.t) ? b.t : Infinity));
 
-  const turnos = activos.map(({ j, t }, i) => {
+  const turnos = activos.map(({ j, t, proyectado }, i) => {
     const local = partesLocales(t, utcOffsetHoras);
-    const vencido = Number.isFinite(t) && t <= ahora && j.status === 'queued';
+    const vencido = Number.isFinite(t) && t <= ahora && j.status === 'queued' && !proyectado;
     return {
       turno: i + 1,
       jobId: j.id ?? null,
@@ -66,6 +71,8 @@ export function construirCalendario(jobs, { ahora = Date.now(), utcOffsetHoras =
       enMinutos: Number.isFinite(t) ? Math.round((t - ahora) / 60000) : null,
       resumen: String(j.descripcion || '').replace(/\s+/g, ' ').trim().slice(0, 80),
       error: j.lastError || null,
+      proyectado,
+      estimadoEn: proyectado ? new Date(t).toISOString() : null,
       reajustado: Boolean(j.reajustes),
       fechaOriginal: j.fechaOriginal || null,
       motivoReajuste: j.motivoReajuste || null,

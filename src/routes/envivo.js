@@ -31,10 +31,10 @@ export function crearRouterEnVivo({ gestor = gestorEnVivo, almacen = store } = {
   router.post('/iniciar', manejar(async (req, res) => {
     const cuerpo = req.body || {};
     const tipoEnvio = cuerpo.tipo === 'colaboracion' ? 'colaboracion' : 'tendencia';
-  const colaboradorLimpio = typeof cuerpo.colaborador === 'string' && cuerpo.colaborador.trim()
-    ? cuerpo.colaborador.trim().replace(/^@+/, '')
-    : null;
-  const opciones = { auto: cuerpo.auto === true, tipo: tipoEnvio, colaborador: colaboradorLimpio };
+    const colaboradorLimpio = typeof cuerpo.colaborador === 'string' && cuerpo.colaborador.trim()
+      ? cuerpo.colaborador.trim().replace(/^@+/, '')
+      : null;
+    const opciones = { auto: cuerpo.auto === true, tipo: tipoEnvio, colaborador: colaboradorLimpio };
     if (cuerpo.bloques !== undefined) opciones.bloques = cuerpo.bloques === true;   // modo bloques de 6 min (ENVIVO_BLOQUES=on lo activa por defecto)
     if (cuerpo.cantidad !== undefined) opciones.cantidad = cuerpo.cantidad;   // tope de cortes automaticos de la sesion
     res.status(202).json({ ok: true, sesion: await gestor.iniciar(cuerpo.url, opciones) });

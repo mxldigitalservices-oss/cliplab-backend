@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.LOG_LEVEL = 'error';
+process.env.PROG_RITMO_MIN = '0';   // fija el ritmo irregular clasico (el ritmo fijo tiene sus propias pruebas)
 const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'cliplab-diag-'));
 test.after(() => fs.rm(raiz, { recursive: true, force: true }));
 const { crearProgramador } = await import('../src/engine/programador.js');

@@ -10,6 +10,7 @@ process.env.TMP_DIR = path.join(raiz, 'tmp');
 process.env.SESSION_DIR = path.join(raiz, 'datos');
 process.env.DATA_DIR = path.join(raiz, 'datos');
 process.env.LOG_LEVEL = 'error';
+process.env.ENVIVO_BLOQUES = 'off';   // estas pruebas cubren el modo continuo; el modo bloques (por defecto) tiene envivo-bloques.test.js
 test.after(() => fs.rm(raiz, { recursive: true, force: true }));
 
 const { crearGestorEnVivo, detectarVozBaja, evaluarMomento, limpiarTextoVoz, rutaParaConcat, listaConcat, momentoPublico } =

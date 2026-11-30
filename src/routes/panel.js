@@ -108,6 +108,13 @@ router.post('/encolar', subida, async (req, res, next) => {
     const inicioUrl = esArchivo ? 0 : segundosDesdeUrl(parsed);
     const manual = inicioCuerpo !== null || duracionCuerpo !== null || inicioUrl > 0;
 
+    // Modo del envio (tendencia | colaboracion) y a quien se etiqueta. Estas dos variables faltaban: sin ellas CADA enlace pegado o archivo
+    // subido terminaba en ReferenceError (HTTP 500) antes de encolar.
+    const tipoEnvio = cuerpo.tipo === 'colaboracion' ? 'colaboracion' : 'tendencia';
+    const colaboradorLimpio = typeof cuerpo.colaborador === 'string' && cuerpo.colaborador.trim()
+      ? cuerpo.colaborador.trim().replace(/^@+/, '')
+      : null;
+
     const fuente = esArchivo ? origen.nombreOriginal || 'Archivo local' : parsed.toString();
     // Con rotacion el estilo concreto de cada clip se conoce cuando el pipeline planifica los cortes; mientras tanto va vacio.
     const clip = store.encolar(fuente, { origen: origen.tipo, instruccion,

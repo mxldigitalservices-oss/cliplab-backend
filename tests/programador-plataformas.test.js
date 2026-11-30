@@ -15,6 +15,7 @@ process.env.STORE_FILE = path.join(raiz, 'store.json');
 process.env.STORE_PERSISTENCIA = 'on';
 process.env.MASTER_KEY = 'llave-de-prueba';
 process.env.LOG_LEVEL = 'error';
+process.env.PROG_RITMO_MIN = '0';   // estas pruebas fijan el ritmo irregular clasico; el ritmo fijo de 30 min tiene sus propias pruebas
 delete process.env.MONGODB_URI;
 
 const { crearProgramador } = await import('../src/engine/programador.js');

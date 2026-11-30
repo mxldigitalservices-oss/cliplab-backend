@@ -10,6 +10,7 @@ process.env.TMP_DIR = path.join(raiz, 'tmp');
 process.env.DATA_DIR = path.join(raiz, 'datos');
 process.env.CLIPS_DIR = path.join(raiz, 'clips');
 process.env.LOG_LEVEL = 'error';
+process.env.PROG_RITMO_MIN = '0';   // estas pruebas fijan el ritmo irregular clasico; el ritmo fijo de 30 min tiene sus propias pruebas
 delete process.env.MONGODB_URI;
 
 const A = await import('../src/engine/asistente-marketing.js');
@@ -34,7 +35,7 @@ const local = (ms) => new Date(ms + OFF * HORA);
 const horaLocal = (ms) => local(ms).getUTCHours() + local(ms).getUTCMinutes() / 60;
 const diaLocal = (ms) => local(ms).toISOString().slice(0, 10);
 
-const CFG = leerConfigProgramador({});
+const CFG = leerConfigProgramador({ PROG_RITMO_MIN: '0' });
 let n = 0;
 const ruta = () => path.join(raiz, 'asist-' + ++n + '.json');
 const ok = (plataformas) => ({ ok: true, resultados: Object.fromEntries(plataformas.map((p) => [p, { ok: true, error: null, detalle: 'ok', timestamp: new Date().toISOString(), transitorio: false }])) });

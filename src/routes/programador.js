@@ -217,7 +217,7 @@ async function leerConstancia({ limite = 200, red = null } = {}) {
   const historial = programador.historial(500);
   const e = typeof programador.estado === "function" ? programador.estado() : {};
   return {
-    calendario: construirCalendario(jobs, { ahora: Date.now(), utcOffsetHoras: off, autoprogramar: Boolean(cfg.autoprogramar) }),
+    calendario: construirCalendario(jobs, { ahora: Date.now(), utcOffsetHoras: off, autoprogramar: Boolean(cfg.autoprogramar), proyeccion: typeof programador.proyectarCola === "function" ? programador.proyectarCola() : null }),
     bitacora: construirBitacora({ historial, jobs }, { limite, utcOffsetHoras: off, red }),
     codigosPublicados: e.codigosPublicados ?? null,
     caducidadDias: e.caducidadDias ?? null,
