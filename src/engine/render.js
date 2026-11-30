@@ -308,15 +308,49 @@ export async function renderizarClip(opciones) {
       await fs.access(bannerRuta);
       const baseMed = await medirSalida(salida);
       const durTotal = Number(baseMed.duracion || salidaTotal || 0);
-      const inicioBanner = Math.max(0, durTotal - bannerSeg);
+      const segEfectivos = Math.min(bannerSeg, Math.max(0.5, durTotal));
+      const inicioBanner = Math.max(0, durTotal - segEfectivos);
+      const finBanner = durTotal;
+      const transSeg = Math.min(Number(process.env.BANNER_FINAL_TRANS_SEG || 0.45), segEfectivos / 2.5);
+      const anchoPct = Math.min(0.98, Math.max(0.2, Number(process.env.BANNER_FINAL_ANCHO_PCT || 0.92)));
+      const pos = String(process.env.BANNER_FINAL_POS || "abajo").toLowerCase();
+      const efecto = String(process.env.BANNER_FINAL_EFECTO || "deslizar").toLowerCase();
+      const margen = Number(process.env.BANNER_FINAL_MARGEN || 70);
+
+      let xFinal = "(W-w)/2";
+      let yFinal = `H-h-${margen}`;
+      if (pos === "arriba") { xFinal = "(W-w)/2"; yFinal = String(margen); }
+      else if (pos === "centro") { xFinal = "(W-w)/2"; yFinal = "(H-h)/2"; }
+      else if (pos === "abajo-der") { xFinal = `W-w-${margen}`; yFinal = `H-h-${margen}`; }
+      else if (pos === "abajo-izq") { xFinal = String(margen); yFinal = `H-h-${margen}`; }
+      else if (pos === "arriba-der") { xFinal = `W-w-${margen}`; yFinal = String(margen); }
+      else if (pos === "arriba-izq") { xFinal = String(margen); yFinal = String(margen); }
+
+      const tIn = inicioBanner.toFixed(2);
+      const tOutStart = Math.max(inicioBanner, finBanner - transSeg).toFixed(2);
+      const tEnd = finBanner.toFixed(2);
+      const dT = Math.max(0.05, transSeg).toFixed(2);
+
+      let overlayExpr = `overlay=x=${xFinal}:y=${yFinal}:enable='between(t,${tIn},${tEnd})':shortest=1`;
+      let extraPre = "";
+      if (efecto === "fade") {
+        extraPre = `,fade=t=in:st=${tIn}:d=${dT}:alpha=1,fade=t=out:st=${tOutStart}:d=${dT}:alpha=1`;
+      } else if (efecto === "deslizar") {
+        const ySlide = pos.startsWith("arriba")
+          ? `if(lt(t,${tIn}+${dT}),-h+((${yFinal})+h)*((t-${tIn})/${dT}),if(gt(t,${tOutStart}),(${yFinal})-(((${yFinal})+h)*((t-${tOutStart})/${dT})),${yFinal}))`
+          : `if(lt(t,${tIn}+${dT}),H-(H-(${yFinal}))*((t-${tIn})/${dT}),if(gt(t,${tOutStart}),(${yFinal})+(H-(${yFinal}))*((t-${tOutStart})/${dT}),${yFinal}))`;
+        overlayExpr = `overlay=x=${xFinal}:y='${ySlide}':enable='between(t,${tIn},${tEnd})':shortest=1`;
+      }
+
       const tempOutro = salida + ".outro.mp4";
       const esAnimado = /\.(gif|webp|mp4|mov|webm)$/i.test(bannerRuta);
+      const escalaAncho = Math.round((ANCHO * anchoPct) / 2) * 2;
       const ffArgs = [
         "-y",
         "-i", salida,
         ...(esAnimado ? ["-stream_loop", "-1", "-i", bannerRuta] : ["-loop", "1", "-i", bannerRuta]),
         "-filter_complex",
-        `[1:v]scale=${Math.round(ANCHO * 0.92)}:-2,format=rgba[bnr];[0:v][bnr]overlay=x=(W-w)/2:y=H-h-80:enable='gte(t,${inicioBanner.toFixed(2)})':shortest=1,format=yuv420p[vout]`,
+        `[1:v]scale=${escalaAncho}:-2,format=rgba${extraPre}[bnr];[0:v][bnr]${overlayExpr},format=yuv420p[vout]`,
         "-map", "[vout]",
         "-map", "0:a?",
         "-c:v", "libx264",
