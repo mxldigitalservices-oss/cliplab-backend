@@ -87,6 +87,48 @@ const HTML_BARRA = `
       <p id="lote-logo-nota" class="suave"></p>
       <label class="campo campo-ancho">Tamaño <input id="lote-logo-escala" type="range" min="${A.LOGO_ESCALA.min * 100}" max="${A.LOGO_ESCALA.max * 100}" step="1"></label>
       <button class="btn" type="button" data-lote="logo-quitar">Quitar logo</button>
+          <div class="campo campo-ancho" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px;">
+            <label>Momento
+              <select id="lote-banner-momento" class="entrada">
+                <option value="final">Al final (Cierre)</option>
+                <option value="medio">Durante / Medio</option>
+                <option value="inicio">Al inicio</option>
+                <option value="todo">Todo el clip</option>
+              </select>
+            </label>
+            <label>Formato / Ancho
+              <select id="lote-banner-formato" class="entrada">
+                <option value="0.92">Cintillo horizontal (92%)</option>
+                <option value="0.75">Banner ancho (75%)</option>
+                <option value="0.45">Tarjeta vertical / esquina (45%)</option>
+                <option value="0.32">Mini badge (32%)</option>
+              </select>
+            </label>
+            <label>Posición
+              <select id="lote-banner-pos" class="entrada">
+                <option value="abajo">Abajo</option>
+                <option value="abajo-der">Abajo derecha</option>
+                <option value="abajo-izq">Abajo izquierda</option>
+                <option value="arriba">Arriba</option>
+                <option value="arriba-der">Arriba derecha</option>
+                <option value="arriba-izq">Arriba izquierda</option>
+                <option value="centro">Centro</option>
+              </select>
+            </label>
+            <label>Entrada / Salida
+              <select id="lote-banner-efecto" class="entrada">
+                <option value="deslizar">Deslizar</option>
+                <option value="fade">Fade</option>
+                <option value="ninguno">Sin efecto</option>
+              </select>
+            </label>
+            <label>Segundos cierre
+              <input id="lote-banner-seg" type="number" min="0.5" max="30" step="0.5" value="4" class="entrada">
+            </label>
+            <label>Transición (seg)
+              <input id="lote-banner-trans" type="number" min="0.1" max="3" step="0.05" value="0.45" class="entrada">
+            </label>
+          </div>
     </div>
     <div id="lote-prev" class="lote-prev" tabindex="0" role="group" aria-label="Vista previa vertical: arrastra el logo o usa las flechas del teclado">
       <img id="lote-logo-img" alt="" hidden draggable="false">
@@ -131,6 +173,13 @@ function sincronizar() {
   $('lote-logo-escala').disabled = !logo;
   if (logo) $('lote-logo-escala').value = String(Math.round(logo.escala * 100));
   $('lote-logo-nota').textContent = notaLogo();
+    if ($("lote-banner-momento")) $("lote-banner-momento").value = (logo && logo.momento) || "final";
+    if ($("lote-banner-formato")) $("lote-banner-formato").value = String((logo && logo.anchoPct) || 0.92);
+    if ($("lote-banner-pos")) $("lote-banner-pos").value = (logo && logo.pos) || "abajo";
+    if ($("lote-banner-efecto")) $("lote-banner-efecto").value = (logo && logo.efecto) || "deslizar";
+    if ($("lote-banner-seg")) $("lote-banner-seg").value = String((logo && logo.segundosFinal) || 4);
+    if ($("lote-banner-trans")) $("lote-banner-trans").value = String((logo && logo.transSeg) || 0.45);
+
   pintarVistaPrevia();
 
   const n = s.seleccion.size;
@@ -409,3 +458,24 @@ export function iniciarLote() {
 }
 
 iniciarLote();
+
+
+function bindBannerControlesExtra() {
+  const map = [
+    ["lote-banner-momento", "momento", v => String(v || "final")],
+    ["lote-banner-formato", "anchoPct", v => Number(v || 0.92)],
+    ["lote-banner-pos", "pos", v => String(v || "abajo")],
+    ["lote-banner-efecto", "efecto", v => String(v || "deslizar")],
+    ["lote-banner-seg", "segundosFinal", v => Math.max(0.5, Number(v || 4))],
+    ["lote-banner-trans", "transSeg", v => Math.max(0.05, Number(v || 0.45))],
+  ];
+  for (const [id, key, conv] of map) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener("change", () => {
+      if (!s.ajustes || !s.ajustes.logo) return;
+      cambiar({ logo: { ...s.ajustes.logo, [key]: conv(el.value) } });
+    });
+  }
+}
+bindBannerControlesExtra();
