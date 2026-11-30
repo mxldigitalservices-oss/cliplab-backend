@@ -301,69 +301,127 @@ export async function renderizarClip(opciones) {
     throw fallo;
   }
 
-  const bannerSeg = Number(process.env.BANNER_FINAL_SEG || 0);
-  const bannerRuta = process.env.BANNER_FINAL_RUTA || (process.env.BANNER_FINAL_SOLO_PROPIO === "true" && logoPropio ? logoPropio.ruta : "");
-  if (bannerSeg > 0 && bannerRuta) {
+  const bannerFinalSeg = Number(process.env.BANNER_FINAL_SEG || 0);
+  const bannerFinalRuta = process.env.BANNER_FINAL_RUTA || (process.env.BANNER_FINAL_SOLO_PROPIO === "true" && logoPropio ? logoPropio.ruta : "");
+  const bannerInicioRuta = process.env.BANNER_INICIO_RUTA || "";
+  const bannerInicioSeg = Number(process.env.BANNER_INICIO_SEG || 2.5);
+  const bannerMedioRuta = process.env.BANNER_MEDIO_RUTA || "";
+  const bannerMedioInicio = Number(process.env.BANNER_MEDIO_INICIO || 3);
+  const bannerMedioDur = Number(process.env.BANNER_MEDIO_DUR || 4);
+
+  const resolverCoords = (pos, margen) => {
+    const pLow = String(pos || "abajo").toLowerCase();
+    if (pLow === "arriba") return { x: "(W-w)/2", y: String(margen), top: true };
+    if (pLow === "arriba-der") return { x: `W-w-${margen}`, y: String(margen), top: true };
+    if (pLow === "arriba-izq") return { x: String(margen), y: String(margen), top: true };
+    if (pLow === "centro") return { x: "(W-w)/2", y: "(H-h)/2", top: false };
+    if (pLow === "abajo-der") return { x: `W-w-${margen}`, y: `H-h-${margen}`, top: false };
+    if (pLow === "abajo-izq") return { x: String(margen), y: `H-h-${margen}`, top: false };
+    return { x: "(W-w)/2", y: `H-h-${margen}`, top: false };
+  };
+
+  const aplicarCapaTiempo = async ({ ruta, tStart, tEnd, anchoPct, pos, margen, efecto, transSeg }) => {
+    await fs.access(ruta);
+    const durVentana = Math.max(0.2, tEnd - tStart);
+    const dT = Math.min(Math.max(0.05, transSeg), durVentana / 2.5);
+    const tOutStart = Math.max(tStart, tEnd - dT);
+    const { x, y, top } = resolverCoords(pos, margen);
+    const escalaW = Math.round((ANCHO * Math.min(0.98, Math.max(0.15, anchoPct))) / 2) * 2;
+    const esAnim = /\.(gif|webp|mp4|mov|webm)$/i.test(ruta);
+    const ef = String(efecto || "ninguno").toLowerCase();
+
+    let pre = "";
+    let ov = `overlay=x=${x}:y=${y}:enable='between(t,${tStart.toFixed(2)},${tEnd.toFixed(2)})':shortest=1`;
+    if (ef === "fade") {
+      pre = `,fade=t=in:st=${tStart.toFixed(2)}:d=${dT.toFixed(2)}:alpha=1,fade=t=out:st=${tOutStart.toFixed(2)}:d=${dT.toFixed(2)}:alpha=1`;
+    } else if (ef === "deslizar") {
+      const yAnim = top
+        ? `if(lt(t,${(tStart + dT).toFixed(2)}),-h+((${y})+h)*((t-${tStart.toFixed(2)})/${dT.toFixed(2)}),if(gt(t,${tOutStart.toFixed(2)}),(${y})-(((${y})+h)*((t-${tOutStart.toFixed(2)})/${dT.toFixed(2)})),${y}))`
+        : `if(lt(t,${(tStart + dT).toFixed(2)}),H-(H-(${y}))*((t-${tStart.toFixed(2)})/${dT.toFixed(2)}),if(gt(t,${tOutStart.toFixed(2)}),(${y})+(H-(${y}))*((t-${tOutStart.toFixed(2)})/${dT.toFixed(2)}),${y}))`;
+      ov = `overlay=x=${x}:y='${yAnim}':enable='between(t,${tStart.toFixed(2)},${tEnd.toFixed(2)})':shortest=1`;
+    }
+
+    const tmpOut = salida + ".capa.mp4";
+    const ffArgs = [
+      "-y",
+      "-i", salida,
+      ...(esAnim ? ["-stream_loop", "-1", "-i", ruta] : ["-loop", "1", "-i", ruta]),
+      "-filter_complex",
+      `[1:v]scale=${escalaW}:-2,format=rgba${pre}[bnr];[0:v][bnr]${ov},format=yuv420p[vout]`,
+      "-map", "[vout]",
+      "-map", "0:a?",
+      "-c:v", "libx264",
+      "-preset", preset,
+      "-crf", "22",
+      "-c:a", "copy",
+      "-movflags", "+faststart",
+      tmpOut,
+    ];
+    await run(config.ffmpegPath, ffArgs, { timeoutMs: 180 * 1000 });
+    await fs.rename(tmpOut, salida);
+  };
+
+  if (bannerInicioRuta && bannerInicioSeg > 0) {
     try {
-      await fs.access(bannerRuta);
-      const baseMed = await medirSalida(salida);
-      const durTotal = Number(baseMed.duracion || salidaTotal || 0);
-      const segEfectivos = Math.min(bannerSeg, Math.max(0.5, durTotal));
-      const inicioBanner = Math.max(0, durTotal - segEfectivos);
-      const finBanner = durTotal;
-      const transSeg = Math.min(Number(process.env.BANNER_FINAL_TRANS_SEG || 0.45), segEfectivos / 2.5);
-      const anchoPct = Math.min(0.98, Math.max(0.2, Number(process.env.BANNER_FINAL_ANCHO_PCT || 0.92)));
-      const pos = String(process.env.BANNER_FINAL_POS || "abajo").toLowerCase();
-      const efecto = String(process.env.BANNER_FINAL_EFECTO || "deslizar").toLowerCase();
-      const margen = Number(process.env.BANNER_FINAL_MARGEN || 70);
-
-      let xFinal = "(W-w)/2";
-      let yFinal = `H-h-${margen}`;
-      if (pos === "arriba") { xFinal = "(W-w)/2"; yFinal = String(margen); }
-      else if (pos === "centro") { xFinal = "(W-w)/2"; yFinal = "(H-h)/2"; }
-      else if (pos === "abajo-der") { xFinal = `W-w-${margen}`; yFinal = `H-h-${margen}`; }
-      else if (pos === "abajo-izq") { xFinal = String(margen); yFinal = `H-h-${margen}`; }
-      else if (pos === "arriba-der") { xFinal = `W-w-${margen}`; yFinal = String(margen); }
-      else if (pos === "arriba-izq") { xFinal = String(margen); yFinal = String(margen); }
-
-      const tIn = inicioBanner.toFixed(2);
-      const tOutStart = Math.max(inicioBanner, finBanner - transSeg).toFixed(2);
-      const tEnd = finBanner.toFixed(2);
-      const dT = Math.max(0.05, transSeg).toFixed(2);
-
-      let overlayExpr = `overlay=x=${xFinal}:y=${yFinal}:enable='between(t,${tIn},${tEnd})':shortest=1`;
-      let extraPre = "";
-      if (efecto === "fade") {
-        extraPre = `,fade=t=in:st=${tIn}:d=${dT}:alpha=1,fade=t=out:st=${tOutStart}:d=${dT}:alpha=1`;
-      } else if (efecto === "deslizar") {
-        const ySlide = pos.startsWith("arriba")
-          ? `if(lt(t,${tIn}+${dT}),-h+((${yFinal})+h)*((t-${tIn})/${dT}),if(gt(t,${tOutStart}),(${yFinal})-(((${yFinal})+h)*((t-${tOutStart})/${dT})),${yFinal}))`
-          : `if(lt(t,${tIn}+${dT}),H-(H-(${yFinal}))*((t-${tIn})/${dT}),if(gt(t,${tOutStart}),(${yFinal})+(H-(${yFinal}))*((t-${tOutStart})/${dT}),${yFinal}))`;
-        overlayExpr = `overlay=x=${xFinal}:y='${ySlide}':enable='between(t,${tIn},${tEnd})':shortest=1`;
-      }
-
-      const tempOutro = salida + ".outro.mp4";
-      const esAnimado = /\.(gif|webp|mp4|mov|webm)$/i.test(bannerRuta);
-      const escalaAncho = Math.round((ANCHO * anchoPct) / 2) * 2;
-      const ffArgs = [
-        "-y",
-        "-i", salida,
-        ...(esAnimado ? ["-stream_loop", "-1", "-i", bannerRuta] : ["-loop", "1", "-i", bannerRuta]),
-        "-filter_complex",
-        `[1:v]scale=${escalaAncho}:-2,format=rgba${extraPre}[bnr];[0:v][bnr]${overlayExpr},format=yuv420p[vout]`,
-        "-map", "[vout]",
-        "-map", "0:a?",
-        "-c:v", "libx264",
-        "-preset", preset,
-        "-crf", "22",
-        "-c:a", "copy",
-        "-movflags", "+faststart",
-        tempOutro,
-      ];
-      await run(config.ffmpegPath, ffArgs, { timeoutMs: 180 * 1000 });
-      await fs.rename(tempOutro, salida);
+      const m0 = await medirSalida(salida);
+      const d0 = Number(m0.duracion || salidaTotal || 0);
+      await aplicarCapaTiempo({
+        ruta: bannerInicioRuta,
+        tStart: 0,
+        tEnd: Math.min(d0, bannerInicioSeg),
+        anchoPct: Number(process.env.BANNER_INICIO_ANCHO_PCT || 0.45),
+        pos: process.env.BANNER_INICIO_POS || "arriba-izq",
+        margen: Number(process.env.BANNER_INICIO_MARGEN || 50),
+        efecto: process.env.BANNER_INICIO_EFECTO || "fade",
+        transSeg: Number(process.env.BANNER_INICIO_TRANS_SEG || 0.35),
+      });
     } catch (e) {
-      await fs.rm(salida + ".outro.mp4", { force: true }).catch(() => {});
+      await fs.rm(salida + ".capa.mp4", { force: true }).catch(() => {});
+      logger.warn("No se pudo aplicar banner de inicio", { error: e.message });
+    }
+  }
+
+  if (bannerMedioRuta && bannerMedioDur > 0) {
+    try {
+      const m1 = await medirSalida(salida);
+      const d1 = Number(m1.duracion || salidaTotal || 0);
+      const tIni = Math.max(0, Math.min(bannerMedioInicio, Math.max(0, d1 - 0.5)));
+      const tFin = Math.min(d1, tIni + bannerMedioDur);
+      if (tFin > tIni) {
+        await aplicarCapaTiempo({
+          ruta: bannerMedioRuta,
+          tStart: tIni,
+          tEnd: tFin,
+          anchoPct: Number(process.env.BANNER_MEDIO_ANCHO_PCT || 0.36),
+          pos: process.env.BANNER_MEDIO_POS || "abajo-der",
+          margen: Number(process.env.BANNER_MEDIO_MARGEN || 60),
+          efecto: process.env.BANNER_MEDIO_EFECTO || "fade",
+          transSeg: Number(process.env.BANNER_MEDIO_TRANS_SEG || 0.35),
+        });
+      }
+    } catch (e) {
+      await fs.rm(salida + ".capa.mp4", { force: true }).catch(() => {});
+      logger.warn("No se pudo aplicar banner medio/durante", { error: e.message });
+    }
+  }
+
+  if (bannerFinalSeg > 0 && bannerFinalRuta) {
+    try {
+      const m2 = await medirSalida(salida);
+      const d2 = Number(m2.duracion || salidaTotal || 0);
+      const segEf = Math.min(bannerFinalSeg, Math.max(0.5, d2));
+      await aplicarCapaTiempo({
+        ruta: bannerFinalRuta,
+        tStart: Math.max(0, d2 - segEf),
+        tEnd: d2,
+        anchoPct: Number(process.env.BANNER_FINAL_ANCHO_PCT || 0.92),
+        pos: process.env.BANNER_FINAL_POS || "abajo",
+        margen: Number(process.env.BANNER_FINAL_MARGEN || 70),
+        efecto: process.env.BANNER_FINAL_EFECTO || "deslizar",
+        transSeg: Number(process.env.BANNER_FINAL_TRANS_SEG || 0.45),
+      });
+    } catch (e) {
+      await fs.rm(salida + ".capa.mp4", { force: true }).catch(() => {});
       logger.warn("No se pudo aplicar banner final, se conserva clip base", { error: e.message });
     }
   }
