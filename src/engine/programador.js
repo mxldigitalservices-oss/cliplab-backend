@@ -936,7 +936,7 @@ export function crearProgramador(o = {}) {
         const purga = await purgarInvalidos(ms);
         let previo = purga.purgados.length ? { ejecutado: false, motivo: 'purga', purgados: purga.purgados.length } : null;
         // Si el primero no sale (purgado al publicar, o ya publicado), se sigue en el MISMO ciclo con el siguiente valido.
-        for (let vuelta = 0; vuelta < 12; vuelta += 1) {
+        for (let vuelta = 0; vuelta < 30; vuelta += 1) {
           const t = vuelta === 0 ? ms : ahora();
           const decision = evaluar(t);
           if (decision.sucio) await guardarEstado();
