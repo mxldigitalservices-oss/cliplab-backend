@@ -45,7 +45,17 @@ export function crearCaptura(deps) {
     }
   }
 
-  async function procesarFuente(fuente, tema, origen) {
+  function resolverDestinosPorTema(tema = "", titulo = "") {
+  const txt = `${tema} ${titulo}`.toLowerCase();
+  const esFb = /(noticia|politica|política|gobierno|debate|economia|economía|congreso|presidente|opinion|opinión|actualidad)/.test(txt);
+  const esIg = /(fitness|gym|cuerpo|ejercicio|rutina|chisme|farandula|farándula|viral|disparate|humor|entretenimiento)/.test(txt);
+  if (esFb && !esIg) return ["facebook"];
+  if (esIg && !esFb) return ["instagram"];
+  if (esFb && esIg) return ["facebook", "instagram"];
+  return ["facebook", "instagram"];
+}
+
+async function procesarFuente(fuente, tema, origen) {
     const id = String(fuente.id);
     const r = { fuenteId: id, creados: 0, descartados: 0, motivo: null };
     let dl = null;
@@ -63,7 +73,10 @@ export function crearCaptura(deps) {
             r.descartados++;
             continue;
           }
-          await repo.insertarClip({
+          const destinos = resolverDestinosPorTema(tema, fuente.titulo);
+      await repo.insertarClip({
+        destinos,
+        destinoSugerido: destinos[0],
             id: randomUUID(),
             estado: 'listo',
             url: `/clips/${path.basename(ruta)}`,
