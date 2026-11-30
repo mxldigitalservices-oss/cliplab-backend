@@ -250,7 +250,7 @@ export async function purgarClips({
 
 /** Limpieza de arranque (los mp4/sesiones en vivo de un proceso anterior ya no sirven) y purga periodica. Devuelve la funcion para detenerla. */
 export function iniciarPurgaClips({ programador, colaSeries, cadaMin = horas('PURGA_CLIPS_MIN', 60), primeraEnSeg = 15, env = process.env } = {}) {
-  if (/^(0|off|false|no)$/i.test(String(env.PURGA_CLIPS_AUTO ?? ''))) return () => {};
+  const modoAuto = String(env.PURGA_CLIPS_AUTO ?? 'off').trim(); if (/^(0|off|false|no)$/i.test(modoAuto)) return () => {};
   const ciclo = () => purgarClips({ modo: 'todo', programador, colaSeries }).catch((error) => {
     if (!(error instanceof ErrorPurga)) logger.warn('Purga automatica de clips fallida', { mensaje: error.message });
   });
