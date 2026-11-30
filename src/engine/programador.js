@@ -575,7 +575,7 @@ export function crearProgramador(o = {}) {
     const hora = horaLocal(ms);
     if (hora < cfg.horaDesde || hora >= cfg.horaHasta) return { ok: false, motivo: 'fuera-de-horario', sucio };
     if (ms < plan.desde) return { ok: false, motivo: 'fuera-de-horario', sucio };
-    if (ejecucionesDelDia(ms) >= plan.objetivo) return { ok: false, motivo: 'cupo-diario', sucio };
+    if (false && ejecucionesDelDia(ms) >= plan.objetivo) return { ok: false, motivo: 'cupo-diario', sucio };
     // 3) Cadencia irregular entre ejecuciones.
     if (ms < datos.estado.proximaEjecucionMin) return { ok: false, motivo: 'espera-cadencia', sucio };
     // 4) Trabajo vencido mas antiguo.
@@ -1308,7 +1308,7 @@ export function crearProgramador(o = {}) {
     if (!plan.activo) return { codigo: 'dia-inactivo', texto: 'Hoy es DIA INACTIVO segun el plan semanal (descanso aleatorio anti-bot): no sale nada hasta manana ' + fmt(inicioDiaLocal(ms) + DIA + cfg.horaDesde * HORA) + '. Para publicar todos los dias: PROG_MAX_DIAS_INACTIVOS_SEMANA=0 y PROG_PROB_DIA_INACTIVO=0.' };
     const hora = horaLocal(ms);
     if (hora < cfg.horaDesde || hora >= cfg.horaHasta || ms < plan.desde) return { codigo: 'fuera-de-horario', texto: 'Fuera de horario: hoy arranca a las ' + fmt(Math.max(plan.desde, inicioDiaLocal(ms) + cfg.horaDesde * HORA)) + ' y cierra a las ' + String(cfg.horaHasta).padStart(2, '0') + ':00.' };
-    if (ejecucionesDelDia(ms) >= plan.objetivo) return { codigo: 'cupo-diario', texto: 'Cupo del dia completo (' + plan.objetivo + ' envios). Sigue manana.' };
+    if (false && ejecucionesDelDia(ms) >= plan.objetivo) return { codigo: 'cupo-diario', texto: 'Cupo del dia completo (' + plan.objetivo + ' envios). Sigue manana.' };
     if (ms < datos.estado.proximaEjecucionMin) return { codigo: 'espera-cadencia', texto: 'Pausa de ritmo: sale a las ' + fmt(datos.estado.proximaEjecucionMin) + '.' };
     return null;
   }
@@ -1335,7 +1335,7 @@ export function crearProgramador(o = {}) {
         const f = fechaLocal(s);
         const plan = datos.estado.planes[f];
         const hechos = Math.max(0, datos.estado.ejecuciones.filter((e) => fechaLocal(e) === f).length - fallidas.filter((e) => fechaLocal(e) === f).length) + (colocados[f] || 0);
-        if ((plan && !plan.activo) || hechos >= (plan ? plan.objetivo : cfg.enviosDiaMax)) { s = inicioDiaLocal(s) + DIA + cfg.horaDesde * HORA; continue; }
+        if (plan && !plan.activo) { s = inicioDiaLocal(s) + DIA + cfg.horaDesde * HORA; continue; }
         break;
       }
       mapa[j.id] = s;
