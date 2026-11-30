@@ -9,6 +9,7 @@ import { store } from "../storage/store.js";
 import { config } from "../config/index.js";
 import { requireMasterKey } from "../middleware/auth.js";
 import { diagnosticar } from "../engine/diagnostico.js";
+import { barrerClipsListos } from "../engine/barrido-cola.js";
 import { diagnosticarPublicacion } from "../engine/diagnostico-publicacion.js";
 import { estadoArchivo, listarPublicables } from "../limpieza-clips.js";
 import { construirCalendario, construirBitacora } from "../engine/constancia.js";
@@ -443,6 +444,15 @@ router.post(
     const cola = await programador.recalcularCola(undefined, { motivo: "manual" });
     await invalidarCache("");
     res.json({ ok: true, cola, ...(await leerEstado()) });
+  })
+);
+
+// Barrido manual: mete en la cola los clips listos que no tienen turno (lo mismo que hace solo cada 2 min).
+router.post(
+  "/api/programador/barrer",
+  ah(async (req, res) => {
+    const barrido = await barrerClipsListos({ programador, almacen: store });
+    res.json({ ok: true, barrido, ...(await leerEstado()) });
   })
 );
 

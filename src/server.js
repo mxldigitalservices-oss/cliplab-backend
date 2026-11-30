@@ -17,6 +17,9 @@ import { programador } from './engine/programador.js';
 import { iniciarPurgaClips } from './limpieza-clips.js';
 import { autodiagnostico } from './engine/autodiagnostico.js';
 import { cerrarClipPublicado } from './engine/cierre-publicacion.js';
+import { aplicarDefectosAutomaticos, iniciarBarridoCola } from './engine/barrido-cola.js';
+import { instagramConfigurado, crosspostFacebookActivo } from './services/instagramPublisher.js';
+import { facebookConfigurado } from './services/facebookPublisher.js';
 
 async function main() {
   await fs.mkdir(config.tmpDir, { recursive: true });
@@ -42,6 +45,7 @@ async function main() {
   let detenerPurga = () => {};
   let detenerBarrido = () => {};
   let detenerPurgaClips = () => {};
+  let detenerBarridoCola = () => {};
   const app = createApp();
 
   const server = app.listen(config.port, config.host, () => {
@@ -67,6 +71,11 @@ async function main() {
       autodiagnostico.pronto();
     });
     autodiagnostico.iniciar();
+    // Automatico de verdad: con credenciales de Meta y sin valores explicitos, AUTO_PUBLICAR y PROG_AUTOARRANQUE se encienden solos,
+    // y un barrido revisa cada 2 min los clips listos sin turno (En Vivo, enlace, cola) para meterlos a publicar.
+    const defectos = aplicarDefectosAutomaticos(process.env, { instagram: instagramConfigurado(), facebook: facebookConfigurado(), crosspost: crosspostFacebookActivo() });
+    if (Object.keys(defectos).length) logger.info('Publicacion automatica activada por defecto (hay credenciales y no se habia definido)', defectos);
+    detenerBarridoCola = iniciarBarridoCola({ programador, almacen: store });
     programador.autoarrancar().catch((error) => logger.warn('Autoarranque del programador fallido', { mensaje: error.message }));
     sincronizarCookiesRedes().catch((error) => logger.warn('No se restauraron las sesiones de redes', { mensaje: error.message }));
   });
@@ -86,6 +95,7 @@ async function main() {
     detenerPurga();
     detenerBarrido();
     detenerPurgaClips();
+    detenerBarridoCola();
 
     server.close((error) => {
       if (error) {
