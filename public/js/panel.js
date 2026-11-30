@@ -97,6 +97,46 @@ function renderResumen() {
   const { resumen, clips } = estado.datos;
   $('kpis').innerHTML = V.renderKpis(resumen.kpis);
   $('trabajos-activos').innerHTML = V.renderTrabajos(resumen.trabajosActivos);
+  let radarBox = document.getElementById("radar-mini-panel");
+  if (!radarBox && $('trabajos-activos') && $('trabajos-activos').parentElement) {
+    radarBox = document.createElement("div");
+    radarBox.id = "radar-mini-panel";
+    radarBox.style.cssText = "margin-top:12px;padding:10px 12px;border:1px solid #2b3348;border-radius:8px;background:#111622;color:#dce4f5;font-size:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;";
+    $('trabajos-activos').parentElement.insertBefore(radarBox, $('trabajos-activos').nextSibling);
+  }
+  if (radarBox) {
+    const cap = resumen.captura || {};
+    const auto = cap.auto || cap.estado || {};
+    const ult = (cap.buscador && cap.buscador.ultimaBusqueda) || cap.ultimaBusqueda || null;
+    const activoTxt = auto.activo ? "Activo" : "En espera / Pausado";
+    const ultHora = auto.ultimo ? new Date(auto.ultimo).toLocaleTimeString() : "Sin ciclo aún";
+    const busqTxt = ult
+      ? `${ult.q || "-"} (${ult.vivo ? "en vivo" : "grabado"}) · ${ult.encontrados ?? ult.totalCrudos ?? 0} videos`
+      : "Aún no reporta consulta";
+    radarBox.innerHTML = `
+      <div>
+        <strong>Auto-Radar:</strong> ${activoTxt} · <strong>Último ciclo:</strong> ${ultHora} · <strong>Clips creados:</strong> ${auto.clipsCreados ?? cap.clipsCreados ?? 0}<br>
+        <span style="opacity:.85;"><strong>Última búsqueda:</strong> ${busqTxt}</span>
+      </div>
+      <button id="btn-radar-buscar-ahora" type="button" class="btn">Buscar ahora</button>
+    `;
+    const btn = document.getElementById("btn-radar-buscar-ahora");
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Buscando...";
+        try {
+          const resp = await fetch("/api/captura/ejecutar", { method: "POST", headers: { "Content-Type": "application/json" } });
+          if (!resp.ok) await fetch("/api/panel/captura/ejecutar", { method: "POST" }).catch(() => {});
+          if (typeof cargarEstado === "function") await cargarEstado();
+          renderResumen();
+        } catch (_) {}
+        btn.disabled = false;
+        btn.textContent = "Buscar ahora";
+      });
+    }
+  }
   $('clips-listos').innerHTML = V.renderClips(
     clips.filter((c) => c.estado === 'listo').slice(0, 6),
     'Aun no hay clips listos.'
