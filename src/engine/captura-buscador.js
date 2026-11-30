@@ -67,9 +67,11 @@ export function crearBuscadorYoutube(yt, { estadoFn, maxPorTema = 8, horasAtras 
     throw new Error('youtube-buscador.js no exporta buscarVideosRecientes');
   }
   const out = {
+    ultimaBusqueda: null,
     async buscar({ q, vivo, max }) {
       const crudos = aLista(await yt.buscarVideosRecientes(OPCIONES_BUSQUEDA({ q, vivo, max, horasAtras })));
-      return crudos
+      out.ultimaBusqueda = { q, vivo: Boolean(vivo), totalCrudos: crudos.length, fecha: new Date().toISOString() };
+        return crudos
         .map(normalizarVideo)
         .filter(Boolean)
         .filter((v) => (vivo ? v.enVivo : !v.enVivo)); // vivo: solo directos; grabado: excluye directos
