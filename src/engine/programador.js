@@ -493,7 +493,10 @@ export function crearProgramador(o = {}) {
   function planDe(ms) {
     const fecha = fechaLocal(ms);
     const existente = datos.estado.planes[fecha];
-    if (existente) return { plan: existente, nuevo: false };
+    // Ritmo fijo: un plan guardado ANTES (arranque aleatorio de hasta 90 min, dia inactivo, 1-3 envios) ya no vale. Se descarta y se rehace
+    // con el ritmo actual: arranca en la hora de apertura, sin dias muertos y con el cupo del horario completo.
+    const firma = cfg.ritmoMs > 0 ? 'r' + cfg.ritmoMs + 'x' + cfg.porTurno + 'x' + cfg.enviosDiaMax + 'a' + cfg.arranqueMaxMs + 'i' + cfg.probDiaInactivo : null;
+    if (existente && (!firma || existente.firma === firma)) return { plan: existente, nuevo: false };
 
     const semana = lunesDe(ms);
     let sem = datos.estado.semanas[semana];
@@ -508,12 +511,15 @@ export function crearProgramador(o = {}) {
       datos.estado.semanas[semana] = sem;
       podar(datos.estado.semanas, fechaLocal(ms - 42 * DIA));
     }
-    const inactivo = sem.diasInactivos.includes(desplazado(ms).getUTCDay()) || azar() < cfg.probDiaInactivo;
+    const inactivo = cfg.ritmoMs > 0 && cfg.maxDiasInactivosSemana === 0 && cfg.probDiaInactivo === 0
+      ? false
+      : sem.diasInactivos.includes(desplazado(ms).getUTCDay()) || azar() < cfg.probDiaInactivo;
     const plan = {
       fecha,
       activo: !inactivo,
       objetivo: cfg.enviosDiaMin + Math.floor(azar() * (cfg.enviosDiaMax - cfg.enviosDiaMin + 1)),
       desde: Math.round(inicioDiaLocal(ms) + cfg.horaDesde * HORA + azar() * cfg.arranqueMaxMs),
+      ...(firma ? { firma } : {}),
     };
     datos.estado.planes[fecha] = plan;
     podar(datos.estado.planes, fechaLocal(ms - 14 * DIA));
@@ -574,7 +580,8 @@ export function crearProgramador(o = {}) {
     if (ms < datos.estado.proximaEjecucionMin) return { ok: false, motivo: 'espera-cadencia', sucio };
     // 4) Trabajo vencido mas antiguo.
     const job = datos.jobs
-      .filter((j) => j.status === 'queued' && Date.parse(j.scheduledAt) <= ms)
+      // Ritmo fijo: un trabajo "por ritmo" con fecha puesta por el sistema (autoFecha) no espera a esa fecha futura: sale en el siguiente turno.
+      .filter((j) => j.status === 'queued' && (Date.parse(j.scheduledAt) <= ms || (cfg.ritmoMs > 0 && j.autoFecha && !j.fechaManual && j.attempts === 0)))
       .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0];
     if (!job) return { ok: false, motivo: 'sin-pendientes', sucio };
     return { ok: true, job, sucio };
@@ -700,8 +707,13 @@ export function crearProgramador(o = {}) {
 
   /** Validacion por defecto: el clip sigue en el registro y su mp4 sigue en el volumen. Solo juzga trabajos con clipId o con mp4 en CLIPS_DIR. */
   async function validarPorDefecto(job) {
-    if (job.clipId && !store.buscar(job.clipId)) {
-      return { ok: false, motivo: 'clip_eliminado', detalle: 'El clip ' + job.clipId + ' ya no existe (fue eliminado)' };
+    if (job.clipId) {
+      const clip = store.buscar(job.clipId);
+      if (!clip) return { ok: false, motivo: 'clip_eliminado', detalle: 'El clip ' + job.clipId + ' ya no existe (fue eliminado)' };
+      // Existe el registro pero la pieza ya no es publicable: archivada a mano, con error o sin render terminado.
+      if (clip.archivadoEn || !['listo', 'publicado'].includes(clip.estado)) {
+        return { ok: false, motivo: 'clip_no_disponible', detalle: 'El clip ' + job.clipId + ' no esta disponible (' + (clip.archivadoEn ? 'archivado' : 'estado ' + clip.estado) + ')' };
+      }
     }
     const ruta = job.rutaVideo ? String(job.rutaVideo) : '';
     const enVolumen = ruta ? path.join(config.clipsDir, path.basename(ruta)) : '';
@@ -930,7 +942,8 @@ export function crearProgramador(o = {}) {
           if (decision.sucio) await guardarEstado();
           if (!decision.ok) {
             // Hoy no puede salir nada y hay turnos que ya quedaron viejos: se replanifican a los primeros huecos validos.
-            if (cfg.reajustarVencidos && MOTIVOS_REAJUSTE.has(decision.motivo) && t - ultimoReajusteMs >= REAJUSTE_CADA_MS) {
+            // (Con ritmo fijo no se replanifica a fechas futuras: los turnos salen por ritmo, no por fecha.)
+            if (cfg.reajustarVencidos && cfg.ritmoMs === 0 && MOTIVOS_REAJUSTE.has(decision.motivo) && t - ultimoReajusteMs >= REAJUSTE_CADA_MS) {
               ultimoReajusteMs = t;
               await reajustarVencidos(t, { motivo: decision.motivo }).catch((error) => logger.warn('Programador: no se pudieron replanificar los turnos vencidos', { mensaje: error.message }));
             }

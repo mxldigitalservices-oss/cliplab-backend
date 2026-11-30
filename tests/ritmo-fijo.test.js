@@ -108,3 +108,32 @@ test('cerrarClipPublicado: archiva solo cuando el trabajo salio y ya no quedan t
   assert.deepEqual(cerrarClipPublicado({ programador, almacen, jobId: 'c' }), { cerrado: true });
   assert.deepEqual(llamadas, [['act', 'c2', 'publicado'], ['arch', 'c2']]);
 });
+
+test('plan viejo guardado (arranque tardio 9:16, sin firma de ritmo) se rehace y el motor sale desde la apertura', async () => {
+  const rutaJson = path.join(raiz, 'stale.json');
+  const reloj = { ms: local(8, 5) };
+  const mk = (config, azar) => crearProgramador({
+    ahora: () => reloj.ms, azar, rutaJson, mongoUri: '',
+    publicar: async ({ plataformas }) => ({ ok: true, resultados: Object.fromEntries(plataformas.map((p) => [p, { ok: true, error: null, detalle: 'ok', timestamp: new Date(reloj.ms).toISOString(), transitorio: false }])) }),
+    config,
+  });
+  const viejo = mk(leerConfigProgramador({ PROG_RITMO_MIN: '0', PROG_ARRANQUE_MAX_MIN: '90' }), () => 0.99);
+  await viejo.cargar();
+  await viejo.encolar({ rutaVideo: '/tmp/a.mp4', platforms: ['instagram'] });
+  const t1 = await viejo.tick();
+  assert.equal(t1.ejecutado, false);   // el plan viejo arranca ~9:29: retenido
+  const nuevo = mk(leerConfigProgramador({}), () => 0.99);
+  await nuevo.cargar();
+  const t2 = await nuevo.tick();
+  assert.equal(t2.ejecutado, true, 'con ritmo fijo sale ya, sin esperar el arranque tardio del plan viejo: ' + JSON.stringify(t2));
+});
+
+test('trabajo con fecha futura puesta por el sistema (autoFecha) no espera a esa fecha con ritmo fijo', async () => {
+  const { prog, reloj, salidas } = await crear(local(10));
+  await prog.cargar();
+  for (let i = 0; i < 3; i++) await prog.encolar({ rutaVideo: '/tmp/f' + i + '.mp4', platforms: ['instagram'], autoprogramar: true });
+  assert.ok(prog.listar().some((j) => j.autoFecha && Date.parse(j.scheduledAt) > reloj.ms), 'hay fechas futuras asignadas');
+  reloj.ms += 30 * 1000;
+  await prog.tick();
+  assert.equal(salidas.length, 1, 'el primero sale en el acto');
+});
