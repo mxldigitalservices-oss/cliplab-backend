@@ -305,10 +305,12 @@ async function obtenerManifiestoJsonYouTube(url, signal) {
   if (!videoId || typeof fetch !== "function") return null;
 
   const contextos = [
-    { clientName: "ANDROID", clientVersion: "19.29.37", androidSdkVersion: 33 },
-    { clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER", clientVersion: "2.0" },
-    { clientName: "WEB", clientVersion: "2.20260101.01.00" },
-  ];
+      { clientName: "IOS", clientVersion: "19.29.1", deviceMake: "Apple", deviceModel: "iPhone15,2", osName: "iPhone", osVersion: "17.5.1.21F90" },
+      { clientName: "MWEB", clientVersion: "2.20260101.01.00" },
+      { clientName: "ANDROID", clientVersion: "19.29.37", androidSdkVersion: 33 },
+      { clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER", clientVersion: "2.0" },
+      { clientName: "WEB", clientVersion: "2.20260101.01.00" },
+    ];
 
   for (const ctx of contextos) {
     try {
@@ -321,7 +323,11 @@ async function obtenerManifiestoJsonYouTube(url, signal) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "User-Agent": "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip",
+          "User-Agent": ctx.clientName === "IOS"
+          ? "com.google.ios.youtube/19.29.1 (iPhone15,2; U; CPU iOS 17_5_1 like Mac OS X)"
+          : ctx.clientName === "ANDROID"
+            ? "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip"
+            : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         },
         body: JSON.stringify({
           context: { client: ctx },
@@ -365,7 +371,7 @@ async function obtenerManifiesto(url, signal) {
   ];
   if (d.config.ytdlpProxy) baseArgs.push('--proxy', d.config.ytdlpProxy);
 
-  const clientes = ['tv,web_safari', 'android_vr', 'web_embedded', null];
+  const clientes = ['ios', 'mweb', 'tv,web_safari', 'android_vr', 'web_embedded', null];
   let resultado = null;
   let ultimoError = null;
 
@@ -374,7 +380,7 @@ async function obtenerManifiesto(url, signal) {
     if (cli) a.push('--extractor-args', `youtube:player_client=${cli}`);
     a.push('--force-ipv4', '--no-check-certificates', '--', url);
     try {
-      resultado = await d.run(d.config.ytdlpPath, a, { timeoutMs: 90000, signal });
+      resultado = await d.run(d.config.ytdlpPath, a, { timeoutMs: 30000, signal });
       ultimoError = null;
       break;
     } catch (error) {
