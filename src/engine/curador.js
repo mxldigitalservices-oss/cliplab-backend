@@ -22,6 +22,25 @@ import {
 //   CURADOR_ASR_CHUNK_SECONDS    tamano de cada trozo al transcribir el video completo (por defecto 600)
 // ---------------------------------------------------------------------------
 
+function esRuidoAnuncio(texto = "") {
+  const t = String(texto || "").toLowerCase().trim();
+  if (!t) return false;
+  const rx = [
+    /\b(anuncio|anuncios|publicidad|patrocinado|patrocinador|auspiciado|comercial|sponsor)\b/i,
+    /\b(código de descuento|codigo de descuento|oferta especial|prueba gratis|mes gratis|visita nuestro sitio|enlace en la descripción|link en la descripcion|usa el código|usa el codigo)\b/i,
+    /\b(suscríbete|suscribete|activa la campanita|dale like y comparte|no olvides suscribirte)\b/i
+  ];
+  return rx.some((r) => r.test(t));
+}
+
+function filtrarAnunciosPalabras(palabras = []) {
+  if (!Array.isArray(palabras) || palabras.length === 0) return [];
+  const textoCompleto = palabras.map((p) => p.texto || "").join(" ");
+  if (!esRuidoAnuncio(textoCompleto)) return palabras;
+  const limpias = palabras.filter((p) => !esRuidoAnuncio(p.texto || ""));
+  return limpias.length >= 8 ? limpias : [];
+}
+
 export const CURADOR = Object.freeze({
   rol: 'Curador y segmentador interno de clips basado en el diccionario de palabras clave y heuristicas locales',
   mision: 'Cruzar la transcripcion con el diccionario para extraer clips coherentes de un video largo y dejar la ficha completa de cada uno',
