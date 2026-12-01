@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseDeteccion, puntuar } from './captura-cortes.js';
+import { conSesion } from '../sesion/gestor.js';
 
 // Fallback flexible: evita 'Requested format is not available' en transmisiones /live/.
 export const FORMATO_YTDLP = 'bv*[height<=720]+ba/b[height<=720]/best';
@@ -49,29 +50,30 @@ export function crearMedios({ clipsDir, env = process.env }) {
       const args = ['--no-playlist', '--no-warnings', '-f', FORMATO_YTDLP,
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
-      const cookiesPath = [
-        env.YT_COOKIES_PATH,
-        env.YOUTUBE_COOKIES_PATH,
-        path.join(env.DATA_DIR || "/data", "youtube-cookies.txt"),
-        path.join(env.DATA_DIR || "/data", "cookies.txt")
-      ].find((c) => c && fs.existsSync(c));
+      const sesionInfo = await conSesion().catch(() => null);
+    const cookiesPath = (sesionInfo && (sesionInfo.rutaCookies || sesionInfo.archivoCookies || sesionInfo.cookiesPath || sesionInfo.ruta)) || [
+      env.YT_COOKIES_PATH,
+      env.YOUTUBE_COOKIES_PATH,
+      path.join(env.DATA_DIR || "/data", "youtube-cookies.txt"),
+      path.join(env.DATA_DIR || "/data", "cookies.txt")
+    ].find((c) => c && fs.existsSync(c));
 
-      const clientes = ["tv,web_safari", "android_vr", "web_embedded", null];
-      let ultimoErr = null;
-      for (const cli of clientes) {
-        const intentoArgs = [...args];
-        if (cli) intentoArgs.push("--extractor-args", `youtube:player_client=${cli}`);
-        if (cookiesPath && !cli) intentoArgs.push("--cookies", cookiesPath);
-        intentoArgs.push("--force-ipv4", "--no-check-certificates", url);
-        try {
-          await run("yt-dlp", intentoArgs);
-          ultimoErr = null;
-          break;
-        } catch (e) {
-          ultimoErr = e;
-        }
+    const clientes = ["default,web_safari,tv", "default,android_vr", null];
+    let ultimoErr = null;
+    for (const cli of clientes) {
+      const intentoArgs = [...args];
+      if (cookiesPath) intentoArgs.push("--cookies", cookiesPath);
+      if (cli) intentoArgs.push("--extractor-args", `youtube:player_client=${cli}`);
+      intentoArgs.push("--force-ipv4", "--no-check-certificates", url);
+      try {
+        await run("yt-dlp", intentoArgs);
+        ultimoErr = null;
+        break;
+      } catch (e) {
+        ultimoErr = e;
       }
-      if (ultimoErr) throw ultimoErr;
+    }
+    if (ultimoErr) throw ultimoErr;
       const archivo = `${base}.mp4`;
       if (!fs.existsSync(archivo)) throw new Error('yt-dlp no produjo mp4');
       return { archivo, duracion: await duracionDe(archivo) };
