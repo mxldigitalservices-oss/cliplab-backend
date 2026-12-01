@@ -48,14 +48,14 @@ export function crearMedios({ clipsDir, env = process.env }) {
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
 
-      const clientes = ['tv,web_safari', 'android_vr', 'web_embedded', null];
+      const clientes = ['ios', 'mweb', 'tv,web_safari', 'android_vr', 'web_embedded', null];
       let ultimoErr = null;
       for (const cli of clientes) {
         const intentoArgs = [...args];
         if (cli) intentoArgs.push('--extractor-args', `youtube:player_client=${cli}`);
         intentoArgs.push('--force-ipv4', '--no-check-certificates', url);
         try {
-          await run('yt-dlp', intentoArgs);
+          await run('yt-dlp', intentoArgs, { timeoutMs: 30000 });
           ultimoErr = null;
           break;
         } catch (e) {
