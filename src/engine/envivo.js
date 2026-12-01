@@ -385,6 +385,7 @@ async function obtenerManifiesto(url, signal) {
       break;
     } catch (error) {
       ultimoError = error;
+      await new Promise((r) => setTimeout(r, 1200));
     }
   }
 

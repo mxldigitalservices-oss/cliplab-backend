@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseDeteccion, puntuar } from './captura-cortes.js';
+import { conSesion } from '../sesion/cookies.js';
 
 // Fallback flexible: evita 'Requested format is not available' en transmisiones /live/.
 export const FORMATO_YTDLP = 'bv*[height<=720]+ba/b[height<=720]/best';
@@ -44,22 +45,44 @@ export function crearMedios({ clipsDir, env = process.env }) {
   const descargador = {
     async descargar({ url, vivo }) {
       const base = path.join(dir, `src-${tag()}`);
+      const ytdlpBin = env.YTDLP_BIN || 'yt-dlp';
       const args = ['--no-playlist', '--no-warnings', '-f', FORMATO_YTDLP,
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
 
-      const clientes = ['ios', 'mweb', 'tv,web_safari', 'android_vr', 'web_embedded', null];
+      const hayCookies = await conSesion(async (ruta) => Boolean(ruta));
+      const estrategias = [
+        ...(hayCookies ? [
+          { cli: null, cookies: true },
+          { cli: 'default,web_safari,tv', cookies: true },
+        ] : []),
+        { cli: 'ios', cookies: false },
+        { cli: 'mweb', cookies: false },
+        { cli: 'tv,web_safari', cookies: false },
+        { cli: 'android_vr', cookies: false },
+        { cli: 'web_embedded', cookies: false },
+        { cli: null, cookies: false },
+      ];
+
       let ultimoErr = null;
-      for (const cli of clientes) {
-        const intentoArgs = [...args];
-        if (cli) intentoArgs.push('--extractor-args', `youtube:player_client=${cli}`);
-        intentoArgs.push('--force-ipv4', '--no-check-certificates', url);
+      for (let i = 0; i < estrategias.length; i++) {
+        const est = estrategias[i];
         try {
-          await run('yt-dlp', intentoArgs, { timeoutMs: 30000 });
+          await conSesion(async (rutaCookies) => {
+            const intentoArgs = [...args];
+            if (est.cli) intentoArgs.push('--extractor-args', `youtube:player_client=${est.cli}`);
+            if (est.cookies && rutaCookies) intentoArgs.push('--cookies', rutaCookies);
+            intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
+            await run(ytdlpBin, intentoArgs, { timeout: 35000 });
+          });
           ultimoErr = null;
           break;
         } catch (e) {
           ultimoErr = e;
+          const stderr = String(e.stderr || e.message || '');
+          if (/sign in to confirm|not a bot|429|too many requests/i.test(stderr) && i + 1 < estrategias.length) {
+            await new Promise((r) => setTimeout(r, 1200));
+          }
         }
       }
       if (ultimoErr) throw ultimoErr;
