@@ -71,8 +71,11 @@ export async function buscarVideosRecientes({
           canal: entry?.snippet?.channelTitle || "",
           publicadoEn: entry?.snippet?.publishedAt || null,
           tema: item.tema,
-          fuenteBusqueda: "youtube-data-api",
-        });
+          miniatura: entry?.snippet?.thumbnails?.high?.url || entry?.snippet?.thumbnails?.medium?.url || entry?.snippet?.thumbnails?.default?.url || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        thumbnail: entry?.snippet?.thumbnails?.high?.url || entry?.snippet?.thumbnails?.medium?.url || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        imagen: entry?.snippet?.thumbnails?.high?.url || entry?.snippet?.thumbnails?.medium?.url || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        fuenteBusqueda: "youtube-data-api",
+      });
       }
     } else {
       const { stdout } = await execFileAsync(
@@ -104,8 +107,11 @@ export async function buscarVideosRecientes({
           canal: info?.channel || info?.uploader || "",
           publicadoEn: info?.upload_date || null,
           tema: item.tema,
-          fuenteBusqueda: "yt-dlp-search",
-        });
+          miniatura: info?.thumbnail || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        thumbnail: info?.thumbnail || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        imagen: info?.thumbnail || ("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"),
+        fuenteBusqueda: "yt-dlp-search",
+      });
       }
     }
   }
