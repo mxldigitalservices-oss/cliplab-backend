@@ -227,10 +227,51 @@ export async function renderizarClip(opciones) {
   const cortesRostro = await analizarCortes(entrada, sinSeguimiento ? cortes.map((c) => ({ ...c, sujeto: null })) : cortes, desde);
   const modoFinal = ajustes && ajustes.encuadre === 'amplio' ? 'blur' : modo;
 
-  let logoPropio = null;
+  function construirFiltroLogoMovimiento(logoCfg = {}, duracionClip = 0) {
+  const efecto = String(logoCfg.efecto || logoCfg.entrada || "deslizar").toLowerCase();
+  const trans = Math.max(0.1, Math.min(3, Number(logoCfg.trans ?? logoCfg.transicion ?? 0.45) || 0.45));
+  const seg = Math.max(0.5, Number(logoCfg.seg ?? logoCfg.segundosCierre ?? 4) || 4);
+  const inicioCierre = duracionClip > seg ? Math.max(0, duracionClip - seg) : 0;
+
+  if (efecto === "fade") {
+    const filtros = [];
+    filtros.push(`fade=t=in:st=0:d=${trans.toFixed(2)}:alpha=1`);
+    if (duracionClip > trans) {
+      const fadeOutStart = Math.max(0, duracionClip - trans);
+      filtros.push(`fade=t=out:st=${fadeOutStart.toFixed(2)}:d=${trans.toFixed(2)}:alpha=1`);
+    }
+    return {
+      filtroPreOverlay: filtros.join(","),
+      offsetX: null,
+      offsetY: null,
+      inicioCierre,
+      trans
+    };
+  }
+
+  if (efecto === "deslizar") {
+    return {
+      filtroPreOverlay: null,
+      offsetX: `if(lt(t,${trans.toFixed(2)}), -w*(1-(t/${trans.toFixed(2)})), 0)`,
+      offsetY: null,
+      inicioCierre,
+      trans
+    };
+  }
+
+  return {
+    filtroPreOverlay: null,
+    offsetX: null,
+    offsetY: null,
+    inicioCierre,
+    trans
+  };
+}
+
+let logoPropio = null;
   if (ajustes && ajustes.logo) {
     const ruta = (await rutaLogo(ajustes.logo.id, ajustes.logo.recorteFondo)) || (await rutaLogo(ajustes.logo.id, false));
-    if (ruta) logoPropio = { ...ajustes.logo, ruta, indice: logo ? 2 : 1 };
+    if (ruta) logoPropio = { ...ajustes.logo, ruta, indice: logo ? 2 : 1, movimiento: construirFiltroLogoMovimiento(ajustes.logo, salidaTotal) };
     else logger.warn('Logo propio no encontrado: el clip sale sin el', { id: ajustes.logo.id });
   }
   const audioAj = filtroAudio(ajustes);
