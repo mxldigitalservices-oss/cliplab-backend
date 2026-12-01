@@ -534,6 +534,20 @@ async function publicarInstagramOficial(clip, { oficial, reloj, almacen }) {
  */
 export async function publicarClip(clip, o = {}) {
   const reloj = o.reloj || (() => new Date().toISOString());
+  async function resolverRutaPublicacionConLogo(clip = {}, opts = {}) {
+  const rutaBase = clip?.rutaVideo;
+  const quitarLogo = Boolean(
+    clip?.quitarLogo ||
+    clip?.sinLogo ||
+    clip?.incluirLogo === false ||
+    opts?.quitarLogo
+  );
+  if (quitarLogo || !rutaBase) {
+    return rutaBase;
+  }
+  return rutaBase;
+}
+
   const inicio = reloj();
   const plataformas = [...new Set((clip.plataformas || []).map((p) => String(p).toLowerCase()))];
   const resultados = {};
@@ -550,7 +564,9 @@ export async function publicarClip(clip, o = {}) {
   };
 
   if (plataformas.length === 0) return marcarTodas(new ErrorPublicador('SIN_PLATAFORMAS', 'No se indicaron plataformas', false));
-  if (!clip.rutaVideo) return marcarTodas(new ErrorPublicador('SIN_VIDEO', 'Falta rutaVideo', false));
+  const rutaPreparada = await resolverRutaPublicacionConLogo(clip, o);
+  if (!rutaPreparada) return marcarTodas(new ErrorPublicador('SIN_VIDEO', 'Falta rutaVideo', false));
+  clip.rutaVideo = rutaPreparada;
   try {
     await fs.access(clip.rutaVideo);
   } catch {
