@@ -4,9 +4,11 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 const TEMAS_POR_DEFECTO = {
+  debates: ["debate de pareja podcast rd", "entrevista callejera republica dominicana", "infidelidad o lealtad debate"],
+  denuncias: ["denuncia ciudadana republica dominicana", "programa de opinion rd hoy", "noticias impacto santo domingo"],
+  historias: ["historia de superacion entrevista rd", "testimonio impactante podcast", "casos de la vida real historias"],
+  reality: ["la casa de alofoke momentos", "la casa de los trucos", "reality show republica dominicana"],
   noticias: ["noticias republica dominicana hoy", "ultimas noticias RD hoy"],
-  politica: ["politica republica dominicana hoy", "congreso presidencia RD noticias"],
-  deportes: ["deportes republica dominicana hoy", "lidom beisbol noticias RD hoy"],
 };
 
 function fechaCorteIso(horasAtras = 36) {
@@ -15,7 +17,7 @@ function fechaCorteIso(horasAtras = 36) {
 }
 
 export async function buscarVideosRecientes({
-  temas = ["noticias", "politica", "deportes"],
+  temas = ["debates", "reality", "denuncias", "historias"],
   consulta,
   maxPorTema = 4,
   horasAtras = 36,

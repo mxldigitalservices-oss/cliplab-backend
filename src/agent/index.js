@@ -55,7 +55,25 @@ async function prepararClipConBannerCta(archivoOriginal) {
   return { ruta: archivoOriginal, temporal: "" };
 }
 
-export function publicarEn(plataforma, clip) {
+export async function publicarEn(plataforma, clip) {
+
+  // DIVISION_EXCLUSIVA_REDES: lo de Instagram no sube a Facebook y viceversa
+  if (process.env.DIVISION_EXCLUSIVA_REDES !== "0") {
+    const pubIg = Boolean(clip.publicadoEn?.instagram || clip.instagramId || clip.igPostId);
+    const pubFb = Boolean(clip.publicadoEn?.facebook || clip.facebookId || clip.fbPostId);
+    if (plataforma === "facebook" && pubIg) {
+      return { ok: true, omitido: "exclusivo_instagram" };
+    }
+    if (plataforma === "instagram" && pubFb) {
+      return { ok: true, omitido: "exclusivo_facebook" };
+    }
+    const textoClip = `${clip.titulo || ""} ${clip.tema || ""} ${clip.descripcion || ""}`.toLowerCase();
+    const esNichoAdultoFb = /debate|denuncia|opinion|opinión|familia|pareja|historia|testimonio|noticia|politica|política|economia|economía/.test(textoClip);
+    if (plataforma === "instagram" && esNichoAdultoFb) {
+      return { ok: true, omitido: "nicho_adulto_solo_facebook" };
+    }
+  }
+
   const caption = armarCaption(clip);
   const colaborador = normalizarHandle(clip.colaborador || clip.usuario || clip.etiqueta || clip.mencion || "");
   const modoEtiquetado = resolverModoEtiquetado(clip);
