@@ -63,7 +63,7 @@ export function leerConfigProgramador(env = process.env) {
     horaHasta: num(env.PROG_HORA_HASTA, 23),
     utcOffsetHoras: num(env.PROG_UTC_OFFSET, -4), // Republica Dominicana: UTC-4 todo el ano
     arranqueMaxMs: num(env.PROG_ARRANQUE_MAX_MIN, 90) * MIN,
-    gapMinMs: num(env.PROG_GAP_MIN_MIN, 15) * MIN,
+    gapMinMs: num(env.PROG_GAP_MIN_MIN, 30) * MIN,
     gapMaxMs: num(env.PROG_GAP_MAX_MIN, 50) * MIN,
     probPausaLarga: num(env.PROG_PROB_PAUSA_LARGA, 0.2),
     pausaLargaMinMs: num(env.PROG_PAUSA_LARGA_MIN_MIN, 45) * MIN,
@@ -543,7 +543,8 @@ export function crearProgramador(o = {}) {
   function siguienteEspera() {
     if (cfg.ritmoMs > 0) return cfg.ritmoMs;   // ritmo fijo: sin sesgo, sin pausa larga, sin jitter
     // Sesgo a esperas cortas con cola larga + pausa larga ocasional + jitter de segundos: sin intervalos repetitivos.
-    let espera = cfg.gapMinMs + (cfg.gapMaxMs - cfg.gapMinMs) * Math.pow(azar(), 1.3);
+    const intervaloTreintaMin = 30 * MIN;
+    let espera = cfg.ritmoMs > 0 ? cfg.ritmoMs : Math.max(cfg.gapMinMs, intervaloTreintaMin);
     if (azar() < cfg.probPausaLarga) espera += cfg.pausaLargaMinMs + (cfg.pausaLargaMaxMs - cfg.pausaLargaMinMs) * azar();
     espera += Math.floor(azar() * 3000);
     return Math.round(espera);

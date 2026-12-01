@@ -655,8 +655,25 @@ export async function publicarClip(clip, o = {}) {
   const material = { rutaVideo: clip.rutaVideo, texto: armarTexto(descEfectiva, clip.etiquetas) };
 
   try {
-    for (const [i, red] of listas.entries()) {
-      if (i > 0) await humano.pausa(...(o.pausaEntreRedes || [1000, 2500]));
+    const redesOrdenadas = [...listas].sort((a, b) => {
+      if (a === 'instagram' && b === 'facebook') return -1;
+      if (a === 'facebook' && b === 'instagram') return 1;
+      return 0;
+    });
+    for (const [i, red] of redesOrdenadas.entries()) {
+      if (o.detenido || (o.signal && o.signal.aborted)) {
+        resultados[red] = fallo(new Error('Publicador detenido por el usuario'), reloj);
+        continue;
+      }
+      if (i > 0) {
+        const anterior = redesOrdenadas[i - 1];
+        const esIgAFb = anterior === 'instagram' && red === 'facebook';
+        await new Promise((r) => setTimeout(r, esIgAFb ? 5000 : 1500));
+      }
+      if (o.detenido || (o.signal && o.signal.aborted)) {
+        resultados[red] = fallo(new Error('Publicador detenido por el usuario'), reloj);
+        continue;
+      }
       resultados[red] = await publicarEnRed(red, material, ctx);
     }
   } catch (error) {
