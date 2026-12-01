@@ -140,7 +140,12 @@ function renderResumen() {
               const hr = c.ultimo ? new Date(c.ultimo).toLocaleTimeString() : "Sin ciclo aún";
               const bq = u ? `${u.q || "-"} (${u.vivo ? "en vivo" : "grabado"}) · ${u.encontrados ?? u.totalCrudos ?? 0} videos` : "Aún no reporta consulta";
               if (b && b.firstElementChild) {
-                b.firstElementChild.innerHTML = `<strong>Auto-Radar:</strong> ${act} · <strong>Último ciclo:</strong> ${hr} · <strong>Clips creados:</strong> ${c.clipsCreados ?? 0}<br><span style="opacity:.85;"><strong>Última búsqueda:</strong> ${bq}</span>`;
+                const actInfo = c.actividad && c.actividad.mensaje ? c.actividad : null;
+      const actHora = actInfo && actInfo.actualizadoEn ? new Date(actInfo.actualizadoEn).toLocaleTimeString() : hr;
+      const estadoVivo = actInfo
+        ? `<span style="opacity:.95;"><strong>Estado en vivo (${actHora}):</strong> ${actInfo.mensaje}</span><br>`
+        : '';
+      b.firstElementChild.innerHTML = `<strong>Auto-Radar:</strong> ${act} · <strong>Último ciclo:</strong> ${hr} · <strong>Clips creados:</strong> ${c.clipsCreados ?? 0}<br>${estadoVivo}<span style="opacity:.85;"><strong>Última búsqueda:</strong> ${bq}</span>`;
               }
             }
           } catch (_) {}
