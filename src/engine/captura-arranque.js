@@ -34,7 +34,7 @@ export function montarCaptura({
     descargador: medios.descargador,
     cortador: medios.cortador,
     evaluador: medios.evaluador,
-    config: { maxListos: Number(env.CAPTURA_MAX_LISTOS) || 12 },
+    config: { maxListos: Number(env.CAPTURA_MAX_LISTOS) || 500 },
   });
   const auto = iniciarAuto({ captura, repo, rm, log, env });
   const router = crearRutaCaptura({ captura, repo, rm, log, proteger: requireMasterKey });

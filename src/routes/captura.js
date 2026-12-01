@@ -27,5 +27,11 @@ export function crearRutaCaptura({ captura, repo, rm, log = () => {}, proteger }
     res.json({ ok: true, ...(await limpiarUsados({ repo, rm, log })) });
   }));
 
+  
+  router.post('/ejecutar', wrap(async (req, res) => {
+    const r = await captura.capturarTodas({ forzar: true });
+    res.json({ ok: true, ...r });
+  }));
+
   return router;
 }
