@@ -265,7 +265,99 @@ export function crearGestorEnVivo(deps = {}) {
     };
   }
 
-  async function obtenerManifiesto(url, signal) {
+  function extraerVideoIdYouTube(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    if (u.hostname.includes("youtu.be")) {
+      return u.pathname.replace(/^\//, "").split("/")[0] || "";
+    }
+    const v = u.searchParams.get("v");
+    if (v) return v.trim();
+    const m = u.pathname.match(/\/(?:live|embed|shorts|v)\/([A-Za-z0-9_-]{6,})/);
+    return m ? m[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+function extraerUrlStreamDesdePlayer(data) {
+  const sd = data && typeof data === "object" ? data.streamingData : null;
+  if (!sd || typeof sd !== "object") return "";
+  if (typeof sd.hlsManifestUrl === "string" && sd.hlsManifestUrl.startsWith("http")) {
+    return sd.hlsManifestUrl;
+  }
+  if (typeof sd.dashManifestUrl === "string" && sd.dashManifestUrl.startsWith("http")) {
+    return sd.dashManifestUrl;
+  }
+  const formats = []
+    .concat(Array.isArray(sd.formats) ? sd.formats : [])
+    .concat(Array.isArray(sd.adaptiveFormats) ? sd.adaptiveFormats : [])
+    .filter((f) => f && typeof f.url === "string" && f.url.startsWith("http"));
+
+  if (!formats.length) return "";
+  formats.sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0));
+  const max720 = formats.find((f) => (Number(f.height) || 0) <= 720);
+  return (max720 || formats[0]).url;
+}
+
+async function obtenerManifiestoJsonYouTube(url, signal) {
+  const videoId = extraerVideoIdYouTube(url);
+  if (!videoId || typeof fetch !== "function") return null;
+
+  const contextos = [
+    { clientName: "ANDROID", clientVersion: "19.29.37", androidSdkVersion: 33 },
+    { clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER", clientVersion: "2.0" },
+    { clientName: "WEB", clientVersion: "2.20260101.01.00" },
+  ];
+
+  for (const ctx of contextos) {
+    try {
+      const combinedSignal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([signal, AbortSignal.timeout(12000)].filter(Boolean))
+          : signal;
+
+      const resp = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip",
+        },
+        body: JSON.stringify({
+          context: { client: ctx },
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true,
+        }),
+        signal: combinedSignal,
+      });
+
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const vd = json && json.videoDetails ? json.videoDetails : {};
+      const status = json && json.playabilityStatus ? json.playabilityStatus.status : "";
+      const esVivo = Boolean(vd.isLive || vd.isLiveContent);
+      const urlMedia = extraerUrlStreamDesdePlayer(json);
+
+      if (esVivo && urlMedia && status !== "ERROR") {
+        return {
+          envivo: true,
+          id: vd.videoId || videoId,
+          titulo: vd.title || videoId,
+          urlMedia,
+        };
+      }
+    } catch {
+      // Si falla un cliente JSON, probamos el siguiente o caemos a yt-dlp
+    }
+  }
+  return null;
+}
+
+async function obtenerManifiesto(url, signal) {
+  const directoJson = await obtenerManifiestoJsonYouTube(url, signal);
+  if (directoJson) return directoJson;
+
   const baseArgs = [
     '--no-playlist', '--no-warnings', '--no-colors', '--js-runtimes', 'node', '--socket-timeout', '20',
     '-f', 'bv*[height<=720]+ba/b[height<=720]/best[height<=720]/best',
