@@ -35,8 +35,9 @@ const ESTRATEGIAS = [
 export function planDeEstrategias(hayCookies) {
   const vistos = new Set();
   const plan = [];
-  for (const estrategia of ESTRATEGIAS) {
-    const e = { ...estrategia, cookies: estrategia.cookies && hayCookies };
+  const ordenadas = [...ESTRATEGIAS].sort((a, b) => Number(a.cookies) - Number(b.cookies));
+  for (const estrategia of ordenadas) {
+    const e = { ...estrategia, cookies: false };
     const clave = [e.formato, e.clientes, e.cookies].join('|');
     if (vistos.has(clave)) continue;
     vistos.add(clave);
@@ -93,6 +94,8 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
       '--js-runtimes', 'node',
       '--socket-timeout', '20',
       '--retries', '3',
+    '--force-ipv4',
+    '--no-check-certificates',
     ];
     const ytParts = [];
   if (estrategia.clientes) ytParts.push('player_client=' + estrategia.clientes);
