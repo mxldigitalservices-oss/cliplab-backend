@@ -107,6 +107,7 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
     return [
       ...args,
       '--concurrent-fragments', '4',
+    '--sponsorblock-remove', 'sponsor,selfpromo,interaction',
       '--match-filter', 'duration<=' + config.maxVideoSeconds,
       '-f', estrategia.formato,
       '--merge-output-format', 'mp4',
