@@ -1,4 +1,10 @@
 import { cfg } from "../config.js";
+import fs from "node:fs";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const runCmd = promisify(execFile);
+
 import { conSesion, agenteOcupado } from "./browser.js";
 import { armarCaption, normalizarHandle, resolverModoEtiquetado } from "./texto.js";
 import * as tiktok from "./tiktok.js";
@@ -7,6 +13,47 @@ import * as facebook from "./facebook.js";
 
 const MODULOS = { tiktok, instagram, facebook };
 export { agenteOcupado };
+
+
+async function prepararClipConBannerCta(archivoOriginal) {
+  if (!archivoOriginal || process.env.CTA_BANNER_PREPUBLICAR === "0") {
+    return { ruta: archivoOriginal, temporal: "" };
+  }
+  const bannerPath = path.resolve("assets/cta-banner.png");
+  if (!fs.existsSync(bannerPath) || !fs.existsSync(archivoOriginal)) {
+    return { ruta: archivoOriginal, temporal: "" };
+  }
+  const tmpRuta = archivoOriginal + ".precta.mp4";
+  const ffmpegBin = process.env.FFMPEG_PATH || "ffmpeg";
+  const margenSup = Number(process.env.CTA_BANNER_MARGEN || 36);
+  const args = [
+    "-hide_banner",
+    "-loglevel", "error",
+    "-y",
+    "-i", archivoOriginal,
+    "-loop", "1",
+    "-i", bannerPath,
+    "-filter_complex",
+    `[1:v]scale=iw*0.86:-2,format=rgba[bnr];[0:v][bnr]overlay=(W-w)/2:${margenSup}:shortest=1,format=yuv420p[vout]`,
+    "-map", "[vout]",
+    "-map", "0:a?",
+    "-c:v", "libx264",
+    "-preset", "veryfast",
+    "-crf", "23",
+    "-c:a", "copy",
+    "-movflags", "+faststart",
+    tmpRuta
+  ];
+  try {
+    await runCmd(ffmpegBin, args, { timeoutMs: 120000 });
+    if (fs.existsSync(tmpRuta) && fs.statSync(tmpRuta).size > 0) {
+      return { ruta: tmpRuta, temporal: tmpRuta };
+    }
+  } catch {
+    try { fs.rmSync(tmpRuta, { force: true }); } catch {}
+  }
+  return { ruta: archivoOriginal, temporal: "" };
+}
 
 export function publicarEn(plataforma, clip) {
   const caption = armarCaption(clip);
