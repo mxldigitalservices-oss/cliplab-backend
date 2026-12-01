@@ -266,29 +266,37 @@ export function crearGestorEnVivo(deps = {}) {
   }
 
   async function obtenerManifiesto(url, signal) {
-    const args = [
-      '--no-playlist', '--no-warnings', '--no-colors', '--js-runtimes', 'node', '--socket-timeout', '20',
-      '-f', 'best[height<=720]/best',
-      '--print', '%(is_live)s', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(urls)s',
-    ];
-    if (d.config.ytdlpProxy) args.push('--proxy', d.config.ytdlpProxy);
-    let resultado;
+  const baseArgs = [
+    '--no-playlist', '--no-warnings', '--no-colors', '--js-runtimes', 'node', '--socket-timeout', '20',
+    '-f', 'bv*[height<=720]+ba/b[height<=720]/best[height<=720]/best',
+    '--print', '%(is_live)s', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(urls)s',
+  ];
+  if (d.config.ytdlpProxy) baseArgs.push('--proxy', d.config.ytdlpProxy);
+
+  const clientes = ['tv,web_safari', 'android_vr', 'web_embedded', null];
+  let resultado = null;
+  let ultimoError = null;
+
+  for (const cli of clientes) {
+    const a = [...baseArgs];
+    if (cli) a.push('--extractor-args', `youtube:player_client=${cli}`);
+    a.push('--force-ipv4', '--no-check-certificates', '--', url);
     try {
-      resultado = await d.conSesion((rutaCookies) => {
-        const a = [...args];
-        if (rutaCookies) a.push('--cookies', rutaCookies);
-        a.push('--', url);
-        return d.run(d.config.ytdlpPath, a, { timeoutMs: 90000, signal });
-      });
+      resultado = await d.run(d.config.ytdlpPath, a, { timeoutMs: 90000, signal });
+      ultimoError = null;
+      break;
     } catch (error) {
-      const stderr = String(error.stderr || '');
-      if (d.esBloqueoAntiBot(stderr)) {
-        throw new ErrorEnVivo('YouTube pidió verificación anti-bot. Importa cookies frescas en /sesion.html.', 502);
-      }
-      const ultima = stderr.trim().split('\n').filter(Boolean).pop() || error.message;
-      throw new ErrorEnVivo('No se pudo leer la transmisión: ' + ocultarUrls(ultima).slice(0, 300), 502);
+      ultimoError = error;
     }
-    const info = parsearManifiesto(resultado.stdout);
+  }
+
+  if (ultimoError) {
+    const stderr = String(ultimoError.stderr || '');
+    const ultima = stderr.trim().split('\n').filter(Boolean).pop() || ultimoError.message;
+    throw new ErrorEnVivo('No se pudo leer la transmisión: ' + ocultarUrls(ultima).slice(0, 300), 502);
+  }
+
+  const info = parsearManifiesto(resultado.stdout);
     if (!info.envivo) throw new ErrorEnVivo('Ese enlace no es una transmisión en vivo activa ahora mismo.', 422);
     if (!info.urlMedia) throw new ErrorEnVivo('YouTube no entregó un enlace de video para esta transmisión.', 502);
     return info;
