@@ -169,7 +169,7 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
         const stderr = String(error.stderr || '');
         const antiBot = esBloqueoAntiBot(stderr);
         // Con sesion, un anti-bot significa que las cookies ya no sirven: se corta y el flujo exterior las renueva.
-        if (antiBot && estrategia.cookies) throw error;
+        // Permitir que continue a estrategias sin cookies ante anti-bot
         if (antiBot) errorAntiBot = errorAntiBot || error;
         else if (!pideOtraEstrategia(stderr)) throw error;
         ultimo = error;
