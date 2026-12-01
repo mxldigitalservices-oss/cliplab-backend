@@ -190,21 +190,18 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
     ].join('\n');
     const final = new Error(
       'YouTube no entrego formatos descargables para este video desde el servidor (se probaron ' + plan.length + ' estrategias). '
-      + 'Suele deberse a la IP del centro de datos o a que YouTube exige un PO Token: reimporta cookies frescas en /sesion.html '
-      + 'o define YTDLP_PROXY con un proxy residencial.',
+      + 'No se obtuvieron formatos descargables para este video desde el servidor.',
     );
     final.detalle = stderrCompleto(detalle) + (ultimo ? '\n\n' + stderrCompleto(ultimo.stderr) : '');
     throw final;
   };
 
   let resultado;
-  try {
-    resultado = await escalera();
-  } catch (error) {
-    const bloqueo = error instanceof ComandoError && esBloqueoAntiBot(error.stderr);
-    if (!bloqueo || (opciones.signal && opciones.signal.aborted)) {
-      throw explicarError(error);
-    }
+try {
+resultado = await escalera();
+} catch (error) {
+throw explicarError(error);
+}
     logger.warn('YouTube pidio verificacion anti-bot: se renueva la sesion y se reintenta una vez');
     const sesion = await renovar('antibot');
     if (!sesion.sondeoOk) {
