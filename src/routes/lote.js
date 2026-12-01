@@ -12,7 +12,7 @@ import { guardarLogo, rutaLogo, borrarLogo, MAX_LOGO_BYTES } from '../logos.js';
 const router = Router();
 router.use(requireMasterKey);
 
-const MAX_IDS = 20;
+const MAX_IDS = Math.max(1, Number(process.env.MAX_LOTE_IDS || 500));
 
 const recibirLogo = multer({
   storage: multer.memoryStorage(),
