@@ -1,4 +1,3 @@
-import { prepararCookiesYt } from './cookies-yt.js';
 // ---------------------------------------------------------------------------
 // En Vivo: captura ligera de una transmision y "momentos" (cortes) listos para el motor normal.
 //
@@ -371,23 +370,39 @@ async function obtenerManifiesto(url, signal) {
     '--print', '%(is_live)s', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(urls)s',
   ];
   if (d.config.ytdlpProxy) baseArgs.push('--proxy', d.config.ytdlpProxy);
-  const rutaCookiesEnvivo = prepararCookiesYt();
-  if (rutaCookiesEnvivo) baseArgs.push('--cookies', rutaCookiesEnvivo);
 
-  const clientes = ['ios', 'mweb', 'tv,web_safari', 'android_vr', 'web_embedded', null];
+  const hayCookies = await conSesion(async (ruta) => Boolean(ruta));
+  const estrategias = [
+    ...(hayCookies ? [
+      { cli: null, cookies: true },
+      { cli: 'default,web_safari,tv', cookies: true },
+    ] : []),
+    { cli: 'ios', cookies: false },
+    { cli: 'mweb', cookies: false },
+    { cli: 'tv,web_safari', cookies: false },
+    { cli: 'android_vr', cookies: false },
+    { cli: 'web_embedded', cookies: false },
+    { cli: null, cookies: false },
+  ];
   let resultado = null;
   let ultimoError = null;
 
-  for (const cli of clientes) {
-    const a = [...baseArgs];
-    if (cli) a.push('--extractor-args', `youtube:player_client=${cli}`);
-    a.push('--force-ipv4', '--no-check-certificates', '--', url);
+  for (const est of estrategias) {
     try {
-      resultado = await d.run(d.config.ytdlpPath, a, { timeoutMs: 30000, signal });
+      resultado = await conSesion(async (rutaCookies) => {
+        const a = [...baseArgs];
+        if (est.cookies && rutaCookies) a.push('--cookies', rutaCookies);
+        if (est.cli) a.push('--extractor-args', `youtube:player_client=${est.cli}`);
+        a.push('--force-ipv4', '--no-check-certificates', '--', url);
+        return await d.run(d.config.ytdlpPath, a, { timeoutMs: 30000, signal });
+      });
       ultimoError = null;
       break;
     } catch (error) {
       ultimoError = error;
+      if (est.cookies && esBloqueoAntiBot(error.stderr || error.message)) {
+        renovar('antibot');
+      }
       await new Promise((r) => setTimeout(r, 1200));
     }
   }

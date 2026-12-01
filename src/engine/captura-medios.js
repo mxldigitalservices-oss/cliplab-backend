@@ -1,4 +1,4 @@
-import { prepararCookiesYt } from './cookies-yt.js';
+import { conSesion, esBloqueoAntiBot } from '../sesion/gestor.js';
 // Adaptadores reales: yt-dlp, ffprobe, ffmpeg.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -50,27 +50,33 @@ export function crearMedios({ clipsDir, env = process.env }) {
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
 
-      const estrategias = [
-{ cli: 'ios', cookies: false },
-        { cli: 'mweb', cookies: false },
-        { cli: 'tv,web_safari', cookies: false },
-        { cli: 'android_vr', cookies: false },
-        { cli: 'web_embedded', cookies: false },
-        { cli: null, cookies: false },
-      ];
+      const hayCookies = await conSesion(async (ruta) => Boolean(ruta));
+    const estrategias = [
+      ...(hayCookies ? [
+        { cli: null, cookies: true },
+        { cli: 'default,web_safari,tv', cookies: true },
+      ] : []),
+      { cli: 'ios', cookies: false },
+      { cli: 'mweb', cookies: false },
+      { cli: 'tv,web_safari', cookies: false },
+      { cli: 'android_vr', cookies: false },
+      { cli: 'web_embedded', cookies: false },
+      { cli: null, cookies: false },
+    ];
 
       let ultimoErr = null;
       for (let i = 0; i < estrategias.length; i++) {
         const est = estrategias[i];
         try {
+        await conSesion(async (rutaCookies) => {
           const intentoArgs = [...args];
-            if (est.cli) intentoArgs.push('--extractor-args', `youtube:player_client=${est.cli}`);
-            const rutaCookiesCap = prepararCookiesYt();
-        if (rutaCookiesCap) intentoArgs.push('--cookies', rutaCookiesCap);
-        intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
-            await run(ytdlpBin, intentoArgs, { timeout: 35000 });
-          ultimoErr = null;
-          break;
+          if (est.cookies && rutaCookies) intentoArgs.push('--cookies', rutaCookies);
+          if (est.cli) intentoArgs.push('--extractor-args', `youtube:player_client=${est.cli}`);
+          intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
+          await run(ytdlpBin, intentoArgs, { timeout: 35000 });
+        });
+        ultimoErr = null;
+        break;
         } catch (e) {
           ultimoErr = e;
           const stderr = String(e.stderr || e.message || '');
