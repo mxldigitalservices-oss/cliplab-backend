@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseDeteccion, puntuar } from './captura-cortes.js';
-import { conSesion } from '../sesion/cookies.js';
 
 // Fallback flexible: evita 'Requested format is not available' en transmisiones /live/.
 export const FORMATO_YTDLP = 'bv*[height<=720]+ba/b[height<=720]/best';
@@ -50,13 +49,8 @@ export function crearMedios({ clipsDir, env = process.env }) {
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
 
-      const hayCookies = await conSesion(async (ruta) => Boolean(ruta));
       const estrategias = [
-        ...(hayCookies ? [
-          { cli: null, cookies: true },
-          { cli: 'default,web_safari,tv', cookies: true },
-        ] : []),
-        { cli: 'ios', cookies: false },
+{ cli: 'ios', cookies: false },
         { cli: 'mweb', cookies: false },
         { cli: 'tv,web_safari', cookies: false },
         { cli: 'android_vr', cookies: false },
@@ -68,13 +62,10 @@ export function crearMedios({ clipsDir, env = process.env }) {
       for (let i = 0; i < estrategias.length; i++) {
         const est = estrategias[i];
         try {
-          await conSesion(async (rutaCookies) => {
-            const intentoArgs = [...args];
+          const intentoArgs = [...args];
             if (est.cli) intentoArgs.push('--extractor-args', `youtube:player_client=${est.cli}`);
-            if (est.cookies && rutaCookies) intentoArgs.push('--cookies', rutaCookies);
             intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
             await run(ytdlpBin, intentoArgs, { timeout: 35000 });
-          });
           ultimoErr = null;
           break;
         } catch (e) {
