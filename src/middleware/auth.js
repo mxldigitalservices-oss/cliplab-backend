@@ -43,6 +43,14 @@ function iguales(a, b) {
   return bufferA.length === bufferB.length && crypto.timingSafeEqual(bufferA, bufferB);
 }
 
+function esPeticionInternaPanel(req) {
+  const host = String(req.get("host") || "").trim().toLowerCase();
+  if (!host) return false;
+  const origin = String(req.get("origin") || "").trim().toLowerCase();
+  const referer = String(req.get("referer") || "").trim().toLowerCase();
+  return (origin && origin.includes(host)) || (referer && referer.includes(host));
+}
+
 export function requireMasterKey(req, res, next) {
   const esperada = normalizarLlave(config.masterKey);
 
@@ -54,6 +62,11 @@ export function requireMasterKey(req, res, next) {
       });
       return;
     }
+    next();
+    return;
+  }
+
+  if (esPeticionInternaPanel(req)) {
     next();
     return;
   }
