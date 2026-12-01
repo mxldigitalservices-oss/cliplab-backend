@@ -665,5 +665,19 @@ export async function publicarClip(clip, o = {}) {
   } finally {
     if (driverPropio) await Promise.resolve(driver.cerrar()).catch(() => {});
   }
-  return cerrar();
+  const resFinal = cerrar();
+  if (modo !== 'seco' && resFinal && resFinal.ok) {
+    const rutasABorrar = [...new Set([clip && clip.rutaVideo, clip && clip.archivo].filter(Boolean))];
+    for (const ruta of rutasABorrar) {
+      try {
+        await fs.unlink(ruta);
+        logger.info('Archivo de clip eliminado tras publicar', { ruta, clipId: clip && clip.clipId });
+      } catch (err) {
+        if (err && err.code !== 'ENOENT') {
+          logger.warn('No se pudo borrar archivo tras publicar', { ruta, error: err.message });
+        }
+      }
+    }
+  }
+  return resFinal;
 }
