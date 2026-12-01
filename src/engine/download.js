@@ -200,19 +200,8 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
 try {
 resultado = await escalera();
 } catch (error) {
-throw explicarError(error);
+  throw explicarError(error);
 }
-    logger.warn('YouTube pidio verificacion anti-bot: se renueva la sesion y se reintenta una vez');
-    const sesion = await renovar('antibot');
-    if (!sesion.sondeoOk) {
-      throw explicarError(error, sesion);
-    }
-    try {
-      resultado = await escalera();
-    } catch (segundo) {
-      throw explicarError(segundo, sesion);
-    }
-  }
 
   const linea = resultado.stdout
     .split('\n')
