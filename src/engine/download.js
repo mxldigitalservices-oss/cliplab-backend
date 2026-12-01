@@ -25,8 +25,10 @@ const ESTRATEGIAS = [
   { id: 'predeterminada', formato: FORMATO, clientes: null, cookies: true },
   { id: 'formato-libre', formato: FORMATO_RESPALDO, clientes: null, cookies: true },
   { id: 'hls-seguro', formato: FORMATO_RESPALDO, clientes: 'default,web_safari,tv', cookies: true },
+  { id: 'sin-cookies-tv-safari', formato: FORMATO_RESPALDO, clientes: 'tv,web_safari', cookies: false },
+  { id: 'sin-cookies-android-vr', formato: FORMATO_RESPALDO, clientes: 'android_vr', cookies: false },
+  { id: 'sin-cookies-web-embedded', formato: FORMATO_RESPALDO, clientes: 'web_embedded', cookies: false },
   { id: 'sin-cookies', formato: FORMATO_RESPALDO, clientes: null, cookies: false },
-  { id: 'sin-cookies-android-vr', formato: FORMATO_RESPALDO, clientes: 'default,android_vr', cookies: false },
 ];
 
 /** Plan de intentos. Sin sesion guardada las estrategias "con cookies" se vuelven iguales a las demas y se eliminan duplicados. */
@@ -128,6 +130,8 @@ const argsDe = (estrategia, { conFormato = true } = {}) => {
   const lanzar = (estrategia) => conSesion((rutaCookies) => {
     const args = argsDe(estrategia);
     if (estrategia.cookies && rutaCookies) args.push('--cookies', rutaCookies);
+    if (!args.includes('--force-ipv4')) args.push('--force-ipv4');
+    if (!args.includes('--no-check-certificates')) args.push('--no-check-certificates');
     args.push('--', parsed.toString());
     return run(config.ytdlpPath, args, {
       timeoutMs: TIMEOUT_MS,
