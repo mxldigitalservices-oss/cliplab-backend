@@ -124,35 +124,141 @@ async function procesarFuente(fuente, tema, origen) {
       const fijas = leerTematicas()[tema];
       if (!fijas) return { omitido: 'tematica_desconocida', tema };
       if (buscador.estado && (buscador.estado() || {}).frenado) return { omitido: 'youtube_frenado' };
-      if ((await repo.contarListos()) >= cfg.maxListos) return { omitido: 'cola_llena' };
+      const marcarActividad = (fase, mensaje, extra = {}) => {
+      estado.actividad = {
+        fase,
+        mensaje,
+        actualizadoEn: new Date().toISOString(),
+        ...extra,
+      };
+      if (extra.error) estado.ultimoError = extra.error;
+    };
 
-      let dinamicas = [];
-      if (buscador.tendencias) {
-        try { dinamicas = (await buscador.tendencias(tema)) || []; } catch (e) {
-          log('captura.tendencias.error', { tema, error: e.message });
-        }
+    if ((await repo.contarListos()) >= cfg.maxListos) {
+      marcarActividad('cola_llena', 'Cola llena: ya alcanzó el máximo de clips listos', { tema });
+      return { omitido: 'cola_llena' };
+    }
+
+    marcarActividad('buscando', 'Buscando señales y tendencias...', { tema });
+    let dinamicas = [];
+    if (buscador.tendencias) {
+      try {
+        dinamicas = (await buscador.tendencias(tema)) || [];
+      } catch (e) {
+        log('captura.tendencias.error', { tema, error: e.message });
+        marcarActividad('sin_senal', 'Sin señal al consultar tendencias', { tema, error: e.message });
       }
-      const consultas = [...dinamicas.slice(0, 3), ...fijas];
-      const q = consultas[estado.ciclos % consultas.length];
-      estado.ciclos++;
-      const salida = [];
-      for (const vivo of [true, false]) {
+    }
+
+    const consultas = [...dinamicas.slice(0, 3), ...fijas];
+    const q = consultas[estado.ciclos % consultas.length];
+    estado.ciclos++;
+    marcarActividad('buscando', `Buscando señal: "${q}"`, { tema, consulta: q });
+
+    const salida = [];
+    let huboErrorSenal = false;
+    let ultimoMotivoError = null;
+    let totalCandidatos = 0;
+
+    for (const vivo of [true, false]) {
+      if (salida.length >= max) break;
+      const etiquetaCanal = vivo ? 'En vivo' : 'Video';
+      marcarActividad('buscando', `Rastreando ${etiquetaCanal}: "${q}"`, { tema, consulta: q, vivo });
+
+      let items = [];
+      try {
+        items = (await buscador.buscar({ q, vivo, max: max * 3 })) || [];
+        totalCandidatos += items.length;
+        if (items.length > 0) {
+          marcarActividad('senal_ok', `Señal activa (${etiquetaCanal}): ${items.length} encontrados`, {
+            tema,
+            consulta: q,
+            vivo,
+            encontrados: items.length,
+          });
+        }
+      } catch (e) {
+        huboErrorSenal = true;
+        ultimoMotivoError = e.message;
+        log('captura.buscar.error', { tema, vivo, error: e.message });
+        marcarActividad('sin_senal', `Señal caída en ${etiquetaCanal}: ${e.message}`, {
+          tema,
+          consulta: q,
+          vivo,
+          error: e.message,
+        });
+      }
+
+      for (const it of items) {
         if (salida.length >= max) break;
-        let items = [];
-        try { items = (await buscador.buscar({ q, vivo, max: max * 3 })) || []; } catch (e) {
-          log('captura.buscar.error', { tema, vivo, error: e.message });
-        }
-        for (const it of items) {
-          if (salida.length >= max) break;
-          if (!it || !it.id || (await repo.fuenteVista(String(it.id)))) continue;
-          salida.push(await procesarFuente({ ...it, vivo }, tema, 'busqueda'));
+        if (!it || !it.id || (await repo.fuenteVista(String(it.id)))) continue;
+        const tituloCorto = String(it.titulo || it.id).slice(0, 70);
+        marcarActividad('recortando', `Tomando y recortando (${etiquetaCanal}): ${tituloCorto}`, {
+          tema,
+          consulta: q,
+          vivo,
+          fuenteId: it.id,
+          titulo: tituloCorto,
+        });
+        try {
+          const procesada = await procesarFuente({ ...it, vivo }, tema, 'busqueda');
+          salida.push(procesada);
+          marcarActividad('senal_ok', `Clip procesado (${etiquetaCanal}): ${tituloCorto}`, {
+            tema,
+            consulta: q,
+            vivo,
+            fuentes: salida.length,
+          });
+        } catch (e) {
+          huboErrorSenal = true;
+          ultimoMotivoError = e.message;
+          log('captura.procesar.error', { tema, vivo, fuenteId: it.id, error: e.message });
+          marcarActividad('sin_senal', `Falló descarga/recorte: ${e.message}`, {
+            tema,
+            consulta: q,
+            vivo,
+            fuenteId: it.id,
+            error: e.message,
+          });
         }
       }
-      estado.ultimo = { tema, q, ts: new Date().toISOString(), fuentes: salida.length };
-      log('captura.tematica', { tema, q, fuentes: salida.length });
-      return { tema, q, fuentes: salida };
-    });
-  }
+    }
+
+    estado.ultimo = {
+      tema,
+      q,
+      ts: new Date().toISOString(),
+      fuentes: salida.length,
+      candidatos: totalCandidatos,
+      error: huboErrorSenal ? ultimoMotivoError : null,
+    };
+
+    if (salida.length > 0) {
+      marcarActividad('senal_ok', `Listo: ${salida.length} clip(s) generados en "${q}"`, {
+        tema,
+        consulta: q,
+        fuentes: salida.length,
+      });
+    } else if (huboErrorSenal) {
+      marcarActividad('sin_senal', `Sin señal o error: ${ultimoMotivoError || 'sin respuesta'}`, {
+        tema,
+        consulta: q,
+        error: ultimoMotivoError,
+      });
+    } else {
+      marcarActividad(
+        'sin_novedad',
+        totalCandidatos > 0
+          ? 'Sin videos nuevos (ya vistos o filtrados)'
+          : `Sin videos encontrados para "${q}"`,
+        { tema, consulta: q, candidatos: totalCandidatos }
+      );
+    }
+
+    log('captura.tematica', { tema, q, fuentes: salida.length, candidatos: totalCandidatos });
+    return { tema, q, fuentes: salida };
+  });
+}
 
   // Enlace directo opcional. force=true permite reprocesar una fuente ya vista.
   async function capturarEnlace({ url, id, titulo, vivo = false, tema = 'manual', force = false }) {
