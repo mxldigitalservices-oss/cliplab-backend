@@ -520,21 +520,44 @@ export async function analizarBloque(entrada = {}, opciones = {}) {
  * @returns {{ tipo: 'tension_reality'|'chisme_confidencia'|null, intensidad: number, tension: number, chisme: number }}
  */
 export function puntuarIntensidad(texto) {
-  const crudo = String(texto ?? '');
-  const p = plano(crudo.replace(ACOTACION, ' '));
+  const crudo = String(texto ?? "");
+  const p = plano(crudo.replace(ACOTACION, " "));
   const palabras = p.split(/\s+/).filter(Boolean).length;
-  if (!palabras) return { tipo: null, intensidad: 0, tension: 0, chisme: 0 };
-  const tension = contar(new RegExp(SENALES.tension_reality.source, 'g'), p);
-  let chisme = contar(new RegExp(SENALES.chisme_confidencia.source, 'g'), p);
-  if (/[\[(]\s*(susurr|en voz baja|bajito|murmur)/i.test(crudo)) chisme += 2; // habla a media voz
-  const mayor = Math.max(tension, chisme);
-  const densidad = ((tension + chisme) / palabras) * 100;
-  if (mayor === 0 || (mayor < 2 && densidad < 3)) return { tipo: null, intensidad: 0, tension, chisme };
+  if (!palabras) return { tipo: null, intensidad: 0, tension: 0, chisme: 0, valor: 0 };
+  const tension = contar(new RegExp(SENALES.tension_reality.source, "g"), p);
+  let chisme = contar(new RegExp(SENALES.chisme_confidencia.source, "g"), p);
+  if (/\[\(\s*(susurr\w*|en voz baja|bajito|murmur\w*)/i.test(crudo)) chisme += 2;
+  const senalesValor = [
+    SENALES.cifra_dato,
+    SENALES.contraste,
+    SENALES.beneficio_directo,
+    SENALES.autoridad,
+    SENALES.error_comun,
+    SENALES.pregunta_abierta,
+  ]
+    .filter(Boolean)
+    .reduce((acc, rx) => acc + contar(new RegExp(rx.source, "g"), p), 0);
+  const impactoTotal = tension + chisme + senalesValor;
+  const mayor = Math.max(tension, chisme, senalesValor);
+  const densidad = (impactoTotal / palabras) * 100;
+  if (impactoTotal === 0 && palabras < 12) {
+    return { tipo: null, intensidad: 0, tension, chisme, valor: senalesValor };
+  }
+  let tipo = "momento_clave";
+  if (chisme >= tension && chisme >= senalesValor && chisme > 0) {
+    tipo = "chisme_confidencia";
+  } else if (tension >= chisme && tension >= senalesValor && tension > 0) {
+    tipo = "tension_reality";
+  } else if (senalesValor > 0) {
+    tipo = "informacion_clave";
+  }
+  const basePuntaje = impactoTotal > 0 ? mayor * 16 + densidad * 6 + impactoTotal * 5 : Math.min(35, palabras * 1.2);
   return {
-    tipo: chisme > tension ? 'chisme_confidencia' : 'tension_reality',
-    intensidad: Math.round(acotar(mayor * 16 + densidad * 6, 0, 100)),
+    tipo,
+    intensidad: Math.round(acotar(basePuntaje, 0, 100)),
     tension,
     chisme,
+    valor: senalesValor,
   };
 }
 
