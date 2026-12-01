@@ -52,6 +52,31 @@ export function puntuarTitulo(cand, { transcripcion = '', queBuscar = '' } = {})
   return { texto, puntaje, motivos };
 }
 
+const FRASES_DISPARATE_TITULO = [
+  'millonario en 5 minutos',
+  'secreto que ocultan',
+  'nadie te lo dice',
+  'te cambiara la vida',
+  'cambia tu vida',
+  'no lo vas a creer'
+];
+
+function esTituloDisparate(texto = '') {
+  const norm = String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (!norm) return true;
+  if (FRASES_DISPARATE_TITULO.some((f) => norm.includes(f))) return true;
+  const letras = norm.replace(/[^a-z]/g, '');
+  if (letras.length >= 8) {
+    const mayus = (String(texto).match(/[A-ZÁÉÍÓÚÑ]/g) || []).length;
+    if (mayus / letras.length > 0.72) return true;
+  }
+  return false;
+}
+
 export function generarCandidatosTitulo({ transcripcion = '', gancho = '', tituloFuente = '', queBuscar = '', respaldoActual = '' } = {}) {
   const frases = extraerFrasesFuertes(transcripcion);
   const gLimpio = cortarLimpio(gancho, 70);
@@ -74,7 +99,7 @@ export function generarCandidatosTitulo({ transcripcion = '', gancho = '', titul
   const candidatos = [];
   for (const it of crudos) {
     const ev = puntuarTitulo(it.valor, { transcripcion, queBuscar });
-    if (!ev.texto) continue;
+    if (!ev.texto || esTituloDisparate(ev.texto)) continue;
     const k = ev.texto.toLowerCase();
     if (vistos.has(k)) continue;
     vistos.add(k);
@@ -82,7 +107,11 @@ export function generarCandidatosTitulo({ transcripcion = '', gancho = '', titul
   }
   candidatos.sort((a, b) => b.puntaje - a.puntaje);
   return {
-    titulo: candidatos[0]?.titulo || limpiarTextoBase(respaldoActual) || 'Clip destacado',
+    titulo: (!esTituloDisparate(candidatos[0]?.titulo) ? candidatos[0]?.titulo : '') ||
+      (!esTituloDisparate(limpiarTextoBase(f1)) ? limpiarTextoBase(f1) : '') ||
+      (!esTituloDisparate(limpiarTextoBase(respaldoActual)) ? limpiarTextoBase(respaldoActual) : '') ||
+      limpiarTextoBase(tituloFuente) ||
+      'Clip del dia',
     alternativas: candidatos.map((c) => c.titulo),
     candidatos
   };

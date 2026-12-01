@@ -302,11 +302,60 @@ function mejorResumen(ctx, a, b) {
   return mejor ? recortar(mejor.f.texto.replace(/[.,;:]+$/, ''), 170) : '';
 }
 
+const HASHTAGS_GENERICOS_BLOQUEADOS = new Set([
+  'viral', 'virales', 'fyp', 'foryou', 'foryoupage', 'parati', 'trending',
+  'trend', 'reels', 'reel', 'shorts', 'short', 'video', 'videos', 'clip',
+  'clips', 'like', 'follow', 'sigueme', 'contenido', 'exito', 'increible',
+  'imperdible', 'locura', 'boom', 'nuevo', 'hoy', 'paratipage', 'xyzbca'
+]);
+
+function sanearHashtagsCurador(listaTags = [], contextoTexto = '', maxTags = 5) {
+  const arr = Array.isArray(listaTags) ? listaTags : String(listaTags || '').split(/[\s,]+/);
+  const salida = [];
+  const vistos = new Set();
+
+  for (const item of arr) {
+    const limpio = String(item || '')
+      .trim()
+      .replace(/^#+/, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_]/g, '');
+    if (limpio.length < 3 || limpio.length > 26) continue;
+    if (/^\d+$/.test(limpio)) continue;
+    const clave = limpio.toLowerCase();
+    if (HASHTAGS_GENERICOS_BLOQUEADOS.has(clave) || vistos.has(clave)) continue;
+    vistos.add(clave);
+    salida.push('#' + limpio);
+    if (salida.length >= maxTags) break;
+  }
+
+  if (salida.length < 2 && contextoTexto) {
+    const palabras = String(contextoTexto)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((p) => p.length >= 4 && !HASHTAGS_GENERICOS_BLOQUEADOS.has(p));
+
+    for (const p of palabras) {
+      if (vistos.has(p)) continue;
+      vistos.add(p);
+      salida.push('#' + p.charAt(0).toUpperCase() + p.slice(1));
+      if (salida.length >= Math.min(maxTags, 3)) break;
+    }
+  }
+
+  return salida;
+}
+
 function descripcionPublicable({ titulo, resumen, mk, indice, total }) {
   const [e1, e2] = EMOJIS[mk.nicho] || EMOJIS.general;
   const parte = total > 1 ? ' (parte ' + indice + ' de ' + total + ')' : '';
   const cuerpo = [e1 + ' ' + titulo, resumen ? e2 + ' ' + resumen : '', '⏱️ Mira hasta el final' + parte + '.'].filter(Boolean).join('\n');
-  return [cuerpo, mk.cta, mk.hashtags.join(' ')].filter(Boolean).join('\n\n');
+  const tagsLimpias = sanearHashtagsCurador(mk.hashtags, `${titulo || ''} ${resumen || ''}`);
+  return [cuerpo, mk.cta, tagsLimpias.join(' ')].filter(Boolean).join('\n\n');
 }
 
 function construirFicha(ctx, a, b, { tituloVideo, semilla, indice, total, ranking = null, marketing = null }) {
@@ -336,7 +385,7 @@ function construirFicha(ctx, a, b, { tituloVideo, semilla, indice, total, rankin
     titulo,
     descripcion: descripcionPublicable({ titulo, resumen, mk, indice, total }),
     cta: mk.cta,
-    hashtags: mk.hashtags,
+    hashtags: sanearHashtagsCurador(mk.hashtags, `${tituloVideo} ${transcripcion}`),
     nicho: mk.nicho,
     revisionTecnica: null,
   };
