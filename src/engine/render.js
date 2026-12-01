@@ -157,7 +157,18 @@ function construirFiltro({ modo, subtitulos, fontsDir, logo, cortes, imagen = ''
     // Centro (x, y) en fraccion del cuadro, sin salirse de el: las comas van dentro de comillas simples del filtro.
     const px = 'min(max(0,' + logoPropio.x + '*W-w/2),W-w)';
     const py = 'min(max(0,' + logoPropio.y + '*H-h/2),H-h)';
+    if (logoPropio && logoPropio.movimiento) {
+    const mov = logoPropio.movimiento;
+    const xExpr = mov.offsetX ? ("(" + px + ")+(" + mov.offsetX + ")") : px;
+    const yExpr = mov.offsetY ? ("(" + py + ")+(" + mov.offsetY + ")") : py;
+    const tagLogo = mov.filtroPreOverlay ? "[propio_mov]" : "[propio]";
+    if (mov.filtroPreOverlay) {
+      partes.push("[propio]" + mov.filtroPreOverlay + tagLogo);
+    }
+    partes.push(entrada() + tagLogo + "overlay=x='" + xExpr + "':y='" + yExpr + "':format=auto" + salida());
+  } else {
     partes.push(entrada() + "[propio]overlay=x='" + px + "':y='" + py + "':format=auto" + salida());
+  }
   }
 
   if (subtitulos) {
