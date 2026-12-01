@@ -561,7 +561,22 @@ export async function publicarClip(clip, o = {}) {
   //  Instagram: Graph API si hay IG_ACCESS_TOKEN + IG_USER_ID.
   //  Facebook: ver decidirFacebook() (respaldo en cascada, crosspost, directo, esperar_instagram, cookies).
   const resueltas = new Set();
-  const ig = o.instagramOficial || instagramOficial;
+  const PAUSA_IG_A_FB_MS = 5000;
+const estaDetenido = (opts) => Boolean(opts && (opts.detenido || opts.cancelado || opts.abortSignal?.aborted));
+const esperarConChequeo = async (ms, opts) => {
+  if (estaDetenido(opts)) return false;
+  const paso = 250;
+  let restante = Math.max(0, Number(ms) || 0);
+  while (restante > 0) {
+    if (estaDetenido(opts)) return false;
+    const espera = Math.min(paso, restante);
+    await new Promise((r) => setTimeout(r, espera));
+    restante -= espera;
+  }
+  return !estaDetenido(opts);
+};
+
+const ig = o.instagramOficial || instagramOficial;
   const fb = o.facebookOficial || facebookOficial;
   const almacen = o.almacen || almacenDefecto;
   if (modo !== 'seco') {
@@ -571,6 +586,18 @@ export async function publicarClip(clip, o = {}) {
       resueltas.add('instagram');
     }
     if (plataformas.includes('facebook')) {
+      if (estaDetenido(o)) {
+        resultados.facebook = fallo(new ErrorPublicador('DETENIDO', 'Publicacion detenida manualmente antes de Facebook.', false), reloj());
+        resueltas.add('facebook');
+      } else {
+        if (plataformas.includes('instagram') && resultados.instagram) {
+          const okEspera = await esperarConChequeo(PAUSA_IG_A_FB_MS, o);
+          if (!okEspera) {
+            resultados.facebook = fallo(new ErrorPublicador('DETENIDO', 'Publicacion detenida manualmente durante la pausa hacia Facebook.', false), reloj());
+            resueltas.add('facebook');
+          }
+        }
+        if (!resueltas.has('facebook')) {
       const decision = decidirFacebook({ ig, fb, plataformas, igOficial, clip, almacen });
       if (decision === 'respaldo' || decision === 'respaldo_previo') {
         resultados.facebook = await resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, reloj, resultadoIg: resultados.instagram, o });
@@ -592,7 +619,9 @@ export async function publicarClip(clip, o = {}) {
         resueltas.add('facebook');
       }
     }
-  }
+        }
+      }
+    }
   const restantes = plataformas.filter((p) => !resueltas.has(p));
   if (restantes.length === 0) return cerrar();
 

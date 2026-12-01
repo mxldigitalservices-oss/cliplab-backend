@@ -313,6 +313,34 @@ async function crearAlmacenMongo({ uri, cargarModulo, nombreBd }) {
 /** PROG_AUTOARRANQUE=on: el programador se enciende solo al arrancar el servidor (tras cada deploy o reinicio en Railway). */
 export const autoarranqueActivo = (env = process.env) => /^(1|true|si|sí|on|yes)$/i.test(String(env.PROG_AUTOARRANQUE ?? '').trim());
 
+// Secuencia escalonada: 4 en 25m -> 4 en 30m -> 2 en 40m -> regreso hacia atras (30m -> 25m)
+const ESCALONES_CICLO = [
+  { id: '25m_x4', ventanaMs: 25 * MIN, cupoClips: 4, pasoMs: Math.round((25 * MIN) / 4) },
+  { id: '30m_x4', ventanaMs: 30 * MIN, cupoClips: 4, pasoMs: Math.round((30 * MIN) / 4) },
+  { id: '40m_x2', ventanaMs: 40 * MIN, cupoClips: 2, pasoMs: Math.round((40 * MIN) / 2) },
+  { id: '30m_x4_regreso', ventanaMs: 30 * MIN, cupoClips: 4, pasoMs: Math.round((30 * MIN) / 4) },
+  { id: '25m_x4_regreso', ventanaMs: 25 * MIN, cupoClips: 4, pasoMs: Math.round((25 * MIN) / 4) },
+];
+const escalonadoActivo = (env = process.env) => !/^(0|false|no|off)$/i.test(String(env.PROG_ESCALONADO ?? 'on').trim());
+const obtenerEscalonActual = (estado) => {
+  const idxRaw = Number(estado?.escalonIdx ?? 0);
+  const idx = ((Number.isFinite(idxRaw) ? Math.floor(idxRaw) : 0) % ESCALONES_CICLO.length + ESCALONES_CICLO.length) % ESCALONES_CICLO.length;
+  const usado = Number(estado?.escalonUsadosEnBloque ?? 0);
+  return { idx, usado, escalon: ESCALONES_CICLO[idx] };
+};
+const avanzarEscalonTrasEnvio = (estado) => {
+  if (!estado || typeof estado !== 'object') return;
+  const { idx, usado, escalon } = obtenerEscalonActual(estado);
+  const siguienteUsado = usado + 1;
+  if (siguienteUsado >= escalon.cupoClips) {
+    estado.escalonIdx = (idx + 1) % ESCALONES_CICLO.length;
+    estado.escalonUsadosEnBloque = 0;
+  } else {
+    estado.escalonIdx = idx;
+    estado.escalonUsadosEnBloque = siguienteUsado;
+  }
+};
+
 export function crearProgramador(o = {}) {
   const cfg = normalizar({ ...leerConfigProgramador(), ...(o.config || {}) });
   const ahora = o.ahora || Date.now;
@@ -598,7 +626,13 @@ export function crearProgramador(o = {}) {
     // La ejecucion cuenta contra el tope desde el INICIO (aunque el proceso muera a mitad, no hay rafaga al reiniciar).
     datos.estado.ejecuciones.push(inicio);
     datos.estado.ejecuciones = datos.estado.ejecuciones.filter((t) => t > inicio - 48 * HORA);
-    datos.estado.proximaEjecucionMin = inicio + cfg.gapMinMs;
+    if (escalonadoActivo(process.env)) {
+        const { escalon } = obtenerEscalonActual(datos.estado);
+        avanzarEscalonTrasEnvio(datos.estado);
+        datos.estado.proximaEjecucionMin = inicio + escalon.pasoMs;
+      } else {
+        datos.estado.proximaEjecucionMin = inicio + cfg.gapMinMs;
+      }
     await guardarJob(job);
     await guardarEstado();
 
