@@ -1,4 +1,3 @@
-
 // Adaptadores reales: yt-dlp, ffprobe, ffmpeg.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,11 +32,10 @@ export async function duracionDe(archivo) {
 }
 
 export function crearMedios({ clipsDir, env = process.env }) {
-  if (!clipsDir) throw new Error('clipsDir requerido');
   fs.mkdirSync(clipsDir, { recursive: true });
-  const dir = dirTrabajo(env); // solo videos fuente temporales; los cortes finales van a clipsDir
-  const hilos = String(env.CPU_THREADS || 2);
-  const preset = env.VIDEO_PRESET || 'veryfast';
+  const dir = dirTrabajo(env);
+  const preset = env.FFMPEG_PRESET || 'veryfast';
+  const hilos = String(Number(env.FFMPEG_THREADS) || 1);
   const ventanaVivoSeg = Number(env.CAPTURA_VIVO_SEG) || 300;
   const minPuntaje = Number(env.CAPTURA_MIN_PUNTAJE) || 0.6;
   const durMinClip = Number(env.CAPTURA_DUR_MIN) || 20;
@@ -49,21 +47,23 @@ export function crearMedios({ clipsDir, env = process.env }) {
       const args = ['--no-playlist', '--no-warnings', '-f', FORMATO_YTDLP,
         '--merge-output-format', 'mp4', '-o', `${base}.%(ext)s`];
       if (vivo) args.push('--downloader', 'ffmpeg', '--downloader-args', `ffmpeg:-t ${ventanaVivoSeg}`);
-      const clientes = ["tv,web_safari", "android_vr", "web_embedded", null];
-    let ultimoErr = null;
-    for (const cli of clientes) {
-      const intentoArgs = [...args];
-      if (cli) intentoArgs.push("--extractor-args", `youtube:player_client=${cli}`);
-      intentoArgs.push("--force-ipv4", "--no-check-certificates", url);
-      try {
-        await run("yt-dlp", intentoArgs);
-        ultimoErr = null;
-        break;
-      } catch (e) {
-        ultimoErr = e;
+
+      const clientes = ['tv,web_safari', 'android_vr', 'web_embedded', null];
+      let ultimoErr = null;
+      for (const cli of clientes) {
+        const intentoArgs = [...args];
+        if (cli) intentoArgs.push('--extractor-args', `youtube:player_client=${cli}`);
+        intentoArgs.push('--force-ipv4', '--no-check-certificates', url);
+        try {
+          await run('yt-dlp', intentoArgs);
+          ultimoErr = null;
+          break;
+        } catch (e) {
+          ultimoErr = e;
+        }
       }
-    }
-    if (ultimoErr) throw ultimoErr;
+      if (ultimoErr) throw ultimoErr;
+
       const archivo = `${base}.mp4`;
       if (!fs.existsSync(archivo)) throw new Error('yt-dlp no produjo mp4');
       return { archivo, duracion: await duracionDe(archivo) };
@@ -94,4 +94,3 @@ export function crearMedios({ clipsDir, env = process.env }) {
 
   return { descargador, cortador, evaluador, dir, clipsDir };
 }
-
