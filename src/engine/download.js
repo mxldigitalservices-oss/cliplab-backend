@@ -210,7 +210,7 @@ resultado = await escalera();
     .pop();
 
   if (!linea) {
-    throw new Error('El video no se descargo: supera la duracion maxima permitida o no esta disponible');
+    throw new Error('El video no se descargo: yt-dlp no devolvio datos de archivo');
   }
 
   const [id, duracionTexto, archivo, ...resto] = linea.split('|');
