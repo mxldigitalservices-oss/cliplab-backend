@@ -1,3 +1,4 @@
+import { prepararCookiesYt } from './cookies-yt.js';
 // ---------------------------------------------------------------------------
 // En Vivo: captura ligera de una transmision y "momentos" (cortes) listos para el motor normal.
 //
@@ -370,6 +371,8 @@ async function obtenerManifiesto(url, signal) {
     '--print', '%(is_live)s', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(urls)s',
   ];
   if (d.config.ytdlpProxy) baseArgs.push('--proxy', d.config.ytdlpProxy);
+  const rutaCookiesEnvivo = prepararCookiesYt();
+  if (rutaCookiesEnvivo) baseArgs.push('--cookies', rutaCookiesEnvivo);
 
   const clientes = ['ios', 'mweb', 'tv,web_safari', 'android_vr', 'web_embedded', null];
   let resultado = null;

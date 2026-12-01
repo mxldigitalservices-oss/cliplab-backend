@@ -1,3 +1,4 @@
+import { prepararCookiesYt } from './cookies-yt.js';
 // Adaptadores reales: yt-dlp, ffprobe, ffmpeg.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -64,7 +65,9 @@ export function crearMedios({ clipsDir, env = process.env }) {
         try {
           const intentoArgs = [...args];
             if (est.cli) intentoArgs.push('--extractor-args', `youtube:player_client=${est.cli}`);
-            intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
+            const rutaCookiesCap = prepararCookiesYt();
+        if (rutaCookiesCap) intentoArgs.push('--cookies', rutaCookiesCap);
+        intentoArgs.push('--force-ipv4', '--no-check-certificates', '--', url);
             await run(ytdlpBin, intentoArgs, { timeout: 35000 });
           ultimoErr = null;
           break;
