@@ -3,9 +3,64 @@ import { analizarBloque, analizarBloqueLocal } from "./cerebro-marketing.js";
 import { autodiagnostico } from "./autodiagnostico.js";
 
 function limpiarTexto(valor = "") {
-  return String(valor ?? "")
+  const base = String(valor ?? "")
     .replace(/\s+/g, " ")
     .trim();
+  if (!base) return "";
+
+  const norm = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9áéíóúüñ\s]/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  // 1) Colapsar frases repetidas consecutivas
+  const partes = base.split(/(?<=[.!?।])\s+|\s+[|·•]+\s*/);
+  const sinFrasesRep = [];
+  let ultNorm = "";
+  for (const parte of partes) {
+    const p = parte.trim();
+    if (!p) continue;
+    const n = norm(p);
+    if (n && n === ultNorm) continue;
+    sinFrasesRep.push(p);
+    ultNorm = n;
+  }
+
+  let texto = sinFrasesRep.join(" ").replace(/\s+/g, " ").trim();
+
+  // 2) Colapsar patrones/ngrams repetidos seguidos (ej: "frase X frase X frase X")
+  const palabras = texto.split(/\s+/).filter(Boolean);
+  if (palabras.length >= 6) {
+    const resultado = [];
+    let i = 0;
+    while (i < palabras.length) {
+      let bloqueRepetido = false;
+      const maxLen = Math.min(12, Math.floor((palabras.length - i) / 2));
+      for (let len = maxLen; len >= 2; len--) {
+        const chunk1 = norm(palabras.slice(i, i + len).join(" "));
+        const chunk2 = norm(palabras.slice(i + len, i + len * 2).join(" "));
+        if (chunk1 && chunk1 === chunk2) {
+          resultado.push(...palabras.slice(i, i + len));
+          let k = i + len * 2;
+          while (k + len <= palabras.length && norm(palabras.slice(k, k + len).join(" ")) === chunk1) {
+            k += len;
+          }
+          i = k;
+          bloqueRepetido = true;
+          break;
+        }
+      }
+      if (!bloqueRepetido) {
+        resultado.push(palabras[i]);
+        i += 1;
+      }
+    }
+    texto = resultado.join(" ");
+  }
+
+  return texto.replace(/\s+/g, " ").trim();
 }
 
 function dividirOraciones(texto = "") {
