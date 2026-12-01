@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="120" viewBox="0 0 900 120">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#111318" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#1e222d" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ff3b30"/>
+      <stop offset="100%" stop-color="#ff9500"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="888" height="108" rx="24" fill="url(#bgGrad)" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+  <rect x="6" y="6" width="16" height="108" rx="8" fill="url(#accentGrad)"/>
+  <text x="46" y="73" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="700" letter-spacing="0.5">
+    ¿VISTE LO QUE PASÓ? COMENTA Y REACCIONA
+  </text>
+</svg>

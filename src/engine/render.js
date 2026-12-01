@@ -361,7 +361,35 @@ export async function renderizarClip(opciones) {
     await fs.rename(tmpOut, salida);
   };
 
-  if (bannerInicioRuta && bannerInicioSeg > 0) {
+  
+  // Banner CTA propio arriba (sin tapar titulos) si no hay banner de inicio configurado
+  if (!bannerInicioRuta && process.env.CTA_BANNER_AUTO !== "0") {
+    try {
+      const rutaCta = "assets/cta-banner.png";
+      if (fs.existsSync(rutaCta)) {
+        const mCta = await medirSalida(salida);
+        const dCta = Number(mCta.duracion || salidaTotal || 0);
+        const durCta = Math.min(dCta, Number(process.env.CTA_BANNER_SEG || 8));
+        if (durCta > 0) {
+          await aplicarCapaTiempo({
+            ruta: rutaCta,
+            tStart: 0,
+            tEnd: durCta,
+            anchoPct: Number(process.env.CTA_BANNER_ANCHO_PCT || 0.86),
+            pos: process.env.CTA_BANNER_POS || "arriba-izq",
+            margen: Number(process.env.CTA_BANNER_MARGEN || 36),
+            efecto: process.env.CTA_BANNER_EFECTO || "fade",
+            transSeg: Number(process.env.CTA_BANNER_TRANS_SEG || 0.3),
+          });
+        }
+      }
+    } catch (e) {
+      await fs.rm(salida + ".capa.mp4", { force: true }).catch(() => {});
+      logger.warn("No se pudo aplicar banner CTA automatico, se conserva clip", { error: e.message });
+    }
+  }
+
+if (bannerInicioRuta && bannerInicioSeg > 0) {
     try {
       const m0 = await medirSalida(salida);
       const d0 = Number(m0.duracion || salidaTotal || 0);
