@@ -260,3 +260,15 @@ export function iniciarPurgaClips({ programador, colaSeries, cadaMin = horas('PU
   t.unref?.();
   return () => { clearTimeout(primero); clearInterval(t); };
 }
+
+const INTERVALO_PURGA_MS = Number(process.env.INTERVALO_PURGA_MS) || 60 * 60 * 1000;
+
+if (!globalThis.__cliplabPurgaIntervalo) {
+  globalThis.__cliplabPurgaIntervalo = setInterval(() => {
+    if (purgaEnCurso) return;
+    ciclo();
+  }, INTERVALO_PURGA_MS);
+  if (typeof globalThis.__cliplabPurgaIntervalo.unref === 'function') {
+    globalThis.__cliplabPurgaIntervalo.unref();
+  }
+}
