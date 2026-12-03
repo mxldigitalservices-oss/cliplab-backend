@@ -395,7 +395,7 @@ function pintarCalendario() {
 
 function pintarBitacora() {
   const bit = constancia.bitacora;
-  const entradasOriginales = Array.isArray(bit?.entradas) ? bit.entradas : [];
+  const entradasOriginales = Array.isArray(bit?.filas) ? bit.filas : (Array.isArray(bit?.entradas) ? bit.entradas : []);
   const entradasLimpias = entradasOriginales.filter((x) => !esRegistroClipInexistente(x));
   if (bit && Array.isArray(bit.entradas)) {
     bit.entradas = entradasLimpias;
