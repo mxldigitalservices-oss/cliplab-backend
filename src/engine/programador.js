@@ -315,13 +315,12 @@ export const autoarranqueActivo = (env = process.env) => /^(1|true|si|sí|on|yes
 
 // Secuencia escalonada: 4 en 25m -> 4 en 30m -> 2 en 40m -> regreso hacia atras (30m -> 25m)
 const ESCALONES_CICLO = [
-  { id: '25m_x4', ventanaMs: 25 * MIN, cupoClips: 4, pasoMs: Math.round((25 * MIN) / 4) },
-  { id: '30m_x4', ventanaMs: 30 * MIN, cupoClips: 4, pasoMs: Math.round((30 * MIN) / 4) },
-  { id: '40m_x2', ventanaMs: 40 * MIN, cupoClips: 2, pasoMs: Math.round((40 * MIN) / 2) },
-  { id: '30m_x4_regreso', ventanaMs: 30 * MIN, cupoClips: 4, pasoMs: Math.round((30 * MIN) / 4) },
-  { id: '25m_x4_regreso', ventanaMs: 25 * MIN, cupoClips: 4, pasoMs: Math.round((25 * MIN) / 4) },
+  { id: '25_x4', ventanaMs: 25 * 1000, cupoClips: 4, pasoMs: 5000 },
+  { id: '30_x4', ventanaMs: 30 * 1000, cupoClips: 4, pasoMs: 5000 },
+  { id: '25_x4_b', ventanaMs: 25 * 1000, cupoClips: 4, pasoMs: 5000 },
+  { id: '30_x4_b', ventanaMs: 30 * 1000, cupoClips: 4, pasoMs: 5000 },
 ];
-const escalonadoActivo = (env = process.env) => !/^(0|false|no|off)$/i.test(String(env.PROG_ESCALONADO ?? 'on').trim());
+
 const obtenerEscalonActual = (estado) => {
   const idxRaw = Number(estado?.escalonIdx ?? 0);
   const idx = ((Number.isFinite(idxRaw) ? Math.floor(idxRaw) : 0) % ESCALONES_CICLO.length + ESCALONES_CICLO.length) % ESCALONES_CICLO.length;
