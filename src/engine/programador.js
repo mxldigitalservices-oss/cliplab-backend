@@ -1670,3 +1670,56 @@ export function separarViejosParaFacebookYNuevos(items = [], opts = {}) {
     idsBloqueadosTotal: idsAsignados.size,
   };
 }
+
+
+export function resumenTablaProgramadosYPublicados({
+  viejosProgramadosMeta = [],
+  nuevosParaAutoPublicador = [],
+  idsPublicados = [],
+} = {}) {
+  const publicadosSet = new Set(
+    (Array.isArray(idsPublicados) ? idsPublicados : []).map((x) => String(x))
+  );
+
+  const yaSalio = (item) => {
+    const idStr = String(item?.id ?? item?._id ?? item?.codigo ?? '');
+    if (idStr && publicadosSet.has(idStr)) return true;
+    const estado = String(item?.estado ?? item?.status ?? '').toLowerCase();
+    if (['publicado', 'published', 'done', 'completado'].includes(estado)) return true;
+    if (item?.publicado === true || item?.published === true) return true;
+    if (item?.publicadoEn || item?.publishedAt) return true;
+    return false;
+  };
+
+  const pendientesViejos = (Array.isArray(viejosProgramadosMeta) ? viejosProgramadosMeta : [])
+    .filter((item) => !yaSalio(item));
+
+  const pendientesNuevos = (Array.isArray(nuevosParaAutoPublicador) ? nuevosParaAutoPublicador : [])
+    .filter((item) => !yaSalio(item));
+
+  const filas = [
+    ...pendientesViejos.map((item) => ({
+      id: item.id ?? item._id ?? item.codigo ?? '',
+      titulo: item.titulo || item.title || 'Sin titulo',
+      carril: 'Viejo (Programado)',
+      plataforma: String(item.plataforma || 'FB + IG').toUpperCase(),
+      hora: item.programadoPara || '',
+      estado: 'Programado',
+    })),
+    ...pendientesNuevos.map((item) => ({
+      id: item.id ?? item._id ?? item.codigo ?? '',
+      titulo: item.titulo || item.title || 'Sin titulo',
+      carril: 'Nuevo (Auto)',
+      plataforma: 'FB + IG',
+      hora: 'En cola automatica',
+      estado: 'Pendiente',
+    })),
+  ];
+
+  return {
+    pendientesRestantes: filas.length,
+    totalViejosProgramados: pendientesViejos.length,
+    totalNuevosEnCola: pendientesNuevos.length,
+    filas,
+  };
+}
