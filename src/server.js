@@ -1,3 +1,4 @@
+import { iniciarDisparadorMedianoche } from "./engine/lote-nocturno.js";
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from './app.js';
@@ -76,11 +77,30 @@ async function main() {
     const defectos = aplicarDefectosAutomaticos(process.env, { instagram: instagramConfigurado(), facebook: facebookConfigurado(), crosspost: crosspostFacebookActivo() });
     if (Object.keys(defectos).length) logger.info('Publicacion automatica activada por defecto (hay credenciales y no se habia definido)', defectos);
     detenerBarridoCola = iniciarBarridoCola({ programador, almacen: store });
+  detenerMedianoche = iniciarDisparadorMedianoche({
+    obtenerPendientes: async () => {
+      if (typeof programador.cargar === "function") await programador.cargar();
+      const lista = typeof programador.listar === "function" ? await programador.listar() : [];
+      const arr = Array.isArray(lista) ? lista : (lista?.jobs || []);
+      return arr.filter((j) => j.status === "queued");
+    },
+    programarItem: async (job, scheduledAt) => {
+      return programador.encolar({
+        clipId: job.clipId,
+        rutaVideo: job.rutaVideo,
+        platforms: job.platforms,
+        descripcion: job.descripcion,
+        etiquetas: job.etiquetas,
+        scheduledAt,
+      });
+    },
+  });
     programador.autoarrancar().catch((error) => logger.warn('Autoarranque del programador fallido', { mensaje: error.message }));
     sincronizarCookiesRedes().catch((error) => logger.warn('No se restauraron las sesiones de redes', { mensaje: error.message }));
   });
 
-  let shuttingDown = false;
+  let detenerMedianoche = null;
+let shuttingDown = false;
 
   function shutdown(signal) {
     if (shuttingDown) return;
@@ -96,6 +116,7 @@ async function main() {
     detenerBarrido();
     detenerPurgaClips();
     detenerBarridoCola();
+  if (typeof detenerMedianoche === "function") detenerMedianoche();
 
     server.close((error) => {
       if (error) {
