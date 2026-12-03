@@ -1327,9 +1327,32 @@ export function crearProgramador(o = {}) {
     const job = datos.jobs.find((j) => j.id === id);
     return job ? copia(job) : null;
   };
+  const limpiarFeedAlPublicar = () => !/^(0|off|false|no)$/i.test(String(process.env.LIMPIAR_AL_PUBLICAR ?? '1').trim());
+  const estadosTerminadosFeed = new Set(['published', 'publicado', 'cancelled', 'cancelado', 'failed', 'error', 'fallo', 'deleted', 'eliminado']);
+  const esItemTerminado = (j) => {
+    const st = String(j?.status || j?.estado || '').trim().toLowerCase();
+    const err = String(j?.lastError || j?.error || j?.motivo || '').trim().toLowerCase();
+    if (estadosTerminadosFeed.has(st)) return true;
+    if (j?.publishedAt || j?.publicadoEn || j?.publicado === true) return true;
+    if (/ya no existe|fue eliminado|clip no disponible|clip_eliminado/i.test(err)) return true;
+    return false;
+  };
   const listar = (filtro = {}) =>
-    copia(datos.jobs.filter((j) => !filtro.status || j.status === filtro.status).sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt)));
-  const historial = (limite = 50) => copia(datos.historial.slice(0, limite));
+    copia(
+      datos.jobs
+        .filter((j) => {
+          if (filtro.status) return j.status === filtro.status;
+          if (limpiarFeedAlPublicar() && esItemTerminado(j)) return false;
+          return true;
+        })
+        .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))
+    );
+  const historial = (limite = 50) =>
+    copia(
+      datos.historial
+        .filter((h) => !limpiarFeedAlPublicar() || !esItemTerminado(h))
+        .slice(0, limite)
+    );
 
   /** Por que NO sale nada ahora mismo, en claro (sin crear planes ni tocar el estado). null = puede salir. */
   function motivoActual(ms) {

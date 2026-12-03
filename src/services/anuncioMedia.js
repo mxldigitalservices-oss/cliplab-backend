@@ -168,3 +168,30 @@ export function evaluarEstadoColaCliplab(totalEnCola = 0) {
     config: CONFIG_COLA_CLIPLAB,
   };
 }
+
+/**
+ * Filtra la cola/feed para que solo queden los elementos que faltan por publicar,
+ * retirando de inmediato los ya publicados, con error o cancelados/no disponibles.
+ */
+export function filtrarFeedPendientePublicacion(items = []) {
+  if (!Array.isArray(items)) return [];
+  const estadosExcluir = new Set([
+    'publicado',
+    'published',
+    'error',
+    'fallo',
+    'falló',
+    'cancelado',
+    'no_disponible',
+    'eliminado',
+  ]);
+
+  return items.filter((item) => {
+    const estado = String(item?.estado || item?.status || '').trim().toLowerCase();
+    const motivo = String(item?.motivo || item?.error || '').trim().toLowerCase();
+    if (estadosExcluir.has(estado)) return false;
+    if (item?.publicado === true || item?.yaPublicado === true) return false;
+    if (/ya no existe|fue eliminado|clip no disponible/i.test(motivo)) return false;
+    return true;
+  });
+}
