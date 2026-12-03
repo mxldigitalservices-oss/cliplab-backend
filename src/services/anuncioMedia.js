@@ -195,3 +195,45 @@ export function filtrarFeedPendientePublicacion(items = []) {
     return true;
   });
 }
+
+export const REGLAS_OLLAMA_CLIP = {
+  minHashtags: 1,
+  maxHashtags: 3,
+  estiloTitulo: 'conversacional-directo-sin-relleno',
+};
+
+export function construirInstruccionOllamaClip({
+  vertical = 'general',
+  contexto = '',
+  audiencia = 'audiencia local y diaspora',
+} = {}) {
+  return [
+    `Genera un titulo corto, humano y conversacional para ${audiencia} sobre el tema "${vertical}".`,
+    'Evita frases roboticas, exclamaciones exageradas o relleno generico; ve al grano con gancho natural.',
+    `Devuelve entre ${REGLAS_OLLAMA_CLIP.minHashtags} y ${REGLAS_OLLAMA_CLIP.maxHashtags} hashtags muy puntuales y relevantes (sin repetir palabras vacias).`,
+    contexto ? `Contexto del clip: ${String(contexto).trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function normalizarHashtagsClip(lista = []) {
+  const arr = Array.isArray(lista)
+    ? lista
+    : String(lista || '').match(/#[\p{L}\p{N}_]+|[\p{L}\p{N}_]+/gu) || [];
+
+  const limpios = [];
+  for (const raw of arr) {
+    const base = String(raw)
+      .trim()
+      .replace(/^#+/, '')
+      .replace(/[^\p{L}\p{N}_]/gu, '');
+    if (!base || base.length < 2) continue;
+    const tag = `#${base}`;
+    if (!limpios.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+      limpios.push(tag);
+    }
+    if (limpios.length >= REGLAS_OLLAMA_CLIP.maxHashtags) break;
+  }
+  return limpios;
+}

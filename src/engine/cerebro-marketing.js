@@ -2,6 +2,7 @@
 //  - Motor heuristico determinista (siempre disponible).
 //  - Ollama local opcional (OLLAMA_MODEL / OLLAMA_URL); si no responde, se cae solo al heuristico, sin lanzar error.
 import { generarCandidatosTitulo, puntuarTitulo, cortarLimpio, limpiarTextoBase } from './titulos.js';
+import { construirInstruccionOllamaClip, normalizarHashtagsClip } from '../services/anuncioMedia.js';
 
 export const ANGULOS = ['error_comun', 'cifra_dato', 'contraste', 'pregunta_abierta', 'beneficio_directo', 'autoridad', 'tension_reality', 'chisme_confidencia'];
 export const VEREDICTOS = ['publicar', 'ajustar_inicio', 'descartar'];
@@ -587,3 +588,5 @@ export async function enriquecerClip({ ficha = null, marketing = null, transcrip
 }
 
 export default { ANGULOS, VEREDICTOS, analizarBloque, analizarBloqueLocal, muletillasIniciales, puntuarIntensidad, enriquecerClip };
+
+export { construirInstruccionOllamaClip, normalizarHashtagsClip };
