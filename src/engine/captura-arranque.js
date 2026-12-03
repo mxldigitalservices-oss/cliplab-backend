@@ -1,3 +1,11 @@
+
+// Control real de apagado/encendido del autorradar y captura
+const radarDesactivado = () => /^(0|off|false|no)$/i.test(String(process.env.CAPTURA_AUTO ?? '0').trim()) || Boolean(globalThis.__cliplabRadarApagado);
+globalThis.__cliplabSetRadar = (activo) => {
+  globalThis.__cliplabRadarApagado = !activo;
+  return { activo: Boolean(activo), desactivado: Boolean(!activo) };
+};
+
 // Cableado unico del modulo de captura. Ver INTEGRACION-CAPTURA.md.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +24,9 @@ import { crearRutaCaptura } from '../routes/captura.js';
 export function montarCaptura({
   almacen, bd, config, youtube, estadoFn, requireMasterKey, bitacora, alCapturar, opsAlmacen, env = process.env,
 }) {
+  if (radarDesactivado()) {
+    console.log("[captura] Autorradar apagado (CAPTURA_AUTO=0 / desactivado)");
+  }
   if (!config || !config.clipsDir) throw new Error('config.clipsDir requerido');
   const medios = crearMedios({ clipsDir: config.clipsDir, env });
   const log = (evento, datos) => {
