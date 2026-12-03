@@ -301,9 +301,15 @@ export function crearClienteFacebook(deps = {}) {
       if (permalink && permalink.startsWith('/')) permalink = 'https://www.facebook.com' + permalink;
       return { estado: 'encontrado', videoId: String(r.id), videoStatus: String((r.status && r.status.video_status) || '').toLowerCase() || null, permalink, creadoEn: r.created_time || null };
     } catch (error) {
-      if (esObjetoInexistente(error)) return { estado: 'no_encontrado', videoId: id, motivo: String(error.message).slice(0, 200), codigo: error.codigo };
-      return { estado: 'inconcluso', motivo: String(error.message || 'error').slice(0, 200), codigo: error.codigo || 'ERROR' };
-    }
+        const msg = String(error?.message || '');
+        if (/unsupported get request/i.test(msg)) {
+          return { estado: 'inconcluso', videoId: id, motivo: msg.slice(0, 200), codigo: error?.codigo || 'UNSUPPORTED_GET', sinLecturaGraph: true };
+        }
+        if (typeof esObjetoInexistente === 'function' && esObjetoInexistente(error)) {
+          return { estado: 'no_encontrado', videoId: id, motivo: msg.slice(0, 200), codigo: error?.codigo };
+        }
+        return { estado: 'inconcluso', motivo: (msg || 'error').slice(0, 200), codigo: error?.codigo || 'ERROR' };
+      }
   }
 
   return { verifyFacebookConnection, publishFacebookReel, verificarReenvio, verificarPublicacion, videosRecientes, facebookConfigurado, graph };

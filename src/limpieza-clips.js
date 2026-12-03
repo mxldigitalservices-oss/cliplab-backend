@@ -266,7 +266,11 @@ const INTERVALO_PURGA_MS = Number(process.env.INTERVALO_PURGA_MS) || 60 * 60 * 1
 if (!globalThis.__cliplabPurgaIntervalo) {
   globalThis.__cliplabPurgaIntervalo = setInterval(() => {
     if (purgaEnCurso) return;
-    ciclo();
+    purgarClips({ modo: "todo" }).catch((err) => {
+      if (typeof logger !== "undefined" && logger?.warn) {
+        logger.warn("Purga global fallida", { mensaje: err?.message });
+      }
+    });
   }, INTERVALO_PURGA_MS);
   if (typeof globalThis.__cliplabPurgaIntervalo.unref === 'function') {
     globalThis.__cliplabPurgaIntervalo.unref();
