@@ -1565,3 +1565,73 @@ export function programarSobranNocheFacebook(jobs = [], opts = {}) {
     };
   });
 }
+
+
+export function separarViejosParaFacebookYNuevos(items = [], opts = {}) {
+  const {
+    intervaloMinutos = 5,
+    umbralNuevoMs = 2 * 60 * 60 * 1000,
+    plataformas = ['facebook', 'instagram'],
+    alternarPlataformas = true,
+    baseMs = Date.now(),
+  } = opts;
+
+  const lista = Array.isArray(items) ? [...items] : [];
+  const canales = Array.isArray(plataformas) && plataformas.length > 0
+    ? plataformas.map((p) => String(p).toLowerCase())
+    : ['facebook', 'instagram'];
+
+  const marcaTiempo = (x) => {
+    const raw = x?.createdAt ?? x?.fetchedAt ?? x?.scheduledAt ?? x?.timestamp ?? 0;
+    const t = typeof raw === 'number' ? raw : Date.parse(raw);
+    return Number.isFinite(t) ? t : 0;
+  };
+
+  lista.sort((a, b) => marcaTiempo(a) - marcaTiempo(b));
+
+  const corteNuevo = baseMs - umbralNuevoMs;
+  const viejos = [];
+  const nuevos = [];
+
+  for (const item of lista) {
+    const t = marcaTiempo(item);
+    if (t > 0 && t >= corteNuevo) {
+      nuevos.push({ ...item, rolFlujo: 'nuevo-publicador-automatico', plataformas: canales });
+    } else {
+      viejos.push({ ...item, rolFlujo: 'viejo-programado-meta' });
+    }
+  }
+
+  const pasoMs = Math.max(1, Number(intervaloMinutos) || 5) * 60 * 1000;
+  let cursorMs = baseMs + pasoMs;
+
+  const viejosProgramadosMeta = viejos.map((item, idx) => {
+    const scheduledUnix = Math.floor(cursorMs / 1000);
+    const scheduledIso = new Date(cursorMs).toISOString();
+    const plataformaAsignada = alternarPlataformas
+      ? canales[idx % canales.length]
+      : canales.join('+');
+
+    if (!alternarPlataformas || idx % canales.length === canales.length - 1) {
+      cursorMs += pasoMs;
+    }
+
+    return {
+      ...item,
+      plataforma: plataformaAsignada,
+      plataformas: canales,
+      programadoFacebook: canales.includes('facebook'),
+      programadoInstagram: canales.includes('instagram'),
+      intervaloMinutos: Math.max(1, Number(intervaloMinutos) || 5),
+      scheduled_publish_time: scheduledUnix,
+      programadoPara: scheduledIso,
+    };
+  });
+
+  return {
+    viejosProgramadosMeta,
+    viejosProgramadosFacebook: viejosProgramadosMeta.filter((x) => x.programadoFacebook),
+    viejosProgramadosInstagram: viejosProgramadosMeta.filter((x) => x.programadoInstagram),
+    nuevosParaAutoPublicador: nuevos,
+  };
+}
