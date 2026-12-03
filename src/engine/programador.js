@@ -1513,3 +1513,55 @@ export function crearProgramador(o = {}) {
 }
 
 export const programador = crearProgramador();
+
+/**
+ * Toma los clips pendientes de hoy que quedaron sin salir y los agenda en Facebook
+ * a razon de 1 video cada 5 minutos (configurable) para que salgan sin perderse.
+ */
+export function programarSobranNocheFacebook(jobs = [], opts = {}) {
+  const {
+    intervaloMinutos = 5,
+    horaInicioManana = 7,
+    mananaDesdeInicioDia = false,
+    baseMs = Date.now(),
+  } = opts;
+
+  if (!Array.isArray(jobs) || jobs.length === 0) return [];
+
+  const pasoMs = Math.max(1, Number(intervaloMinutos) || 5) * 60 * 1000;
+  const inicio = new Date(baseMs);
+  if (mananaDesdeInicioDia) {
+    inicio.setDate(inicio.getDate() + 1);
+    inicio.setHours(horaInicioManana, 0, 0, 0);
+  } else {
+    inicio.setTime(baseMs + pasoMs);
+  }
+
+  let cursorMs = inicio.getTime();
+
+  return jobs.map((job) => {
+    const pendientes = job?.pendientes || job?.cola || job?.items || [];
+    if (!Array.isArray(pendientes) || pendientes.length === 0) return job;
+
+    const programadosFb = pendientes.map((item) => {
+      const scheduledUnix = Math.floor(cursorMs / 1000);
+      const scheduledIso = new Date(cursorMs).toISOString();
+      cursorMs += pasoMs;
+      return {
+        ...item,
+        plataforma: 'facebook',
+        programadoFacebook: true,
+        intervaloMinutos: Math.max(1, Number(intervaloMinutos) || 5),
+        scheduled_publish_time: scheduledUnix,
+        programadoPara: scheduledIso,
+      };
+    });
+
+    return {
+      ...job,
+      plataforma: 'facebook',
+      intervaloMinutos: Math.max(1, Number(intervaloMinutos) || 5),
+      programadosFacebook: programadosFb,
+    };
+  });
+}
