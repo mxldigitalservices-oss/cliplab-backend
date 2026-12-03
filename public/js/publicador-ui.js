@@ -402,7 +402,8 @@ function pintarBitacora() {
   }
   const bitActiva = bit ? { ...bit, entradas: entradasLimpias } : bit;
   bitResumen.textContent = resumenBitacora(bitActiva) + (bit && bit.zona ? ` · hora ${bit.zona}` : "");
-  const lista = filtrarBitacora(bitActiva);
+  const lista = (Array.isArray(bitActiva?.entradas) ? bitActiva.entradas : [])
+    .filter((x) => !filtroRed || String(x.red || "").toLowerCase() === String(filtroRed).toLowerCase());
   if (!lista.length) {
     bitWrap.replaceChildren(el("div", { class: "pub-vacio", text: "Sin registros activos (los clips inexistentes se limpian automáticamente)." }));
     return;
