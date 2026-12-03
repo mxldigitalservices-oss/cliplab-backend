@@ -625,10 +625,7 @@ export function crearProgramador(o = {}) {
     // La ejecucion cuenta contra el tope desde el INICIO (aunque el proceso muera a mitad, no hay rafaga al reiniciar).
     datos.estado.ejecuciones.push(inicio);
     datos.estado.ejecuciones = datos.estado.ejecuciones.filter((t) => t > inicio - 48 * HORA);
-    const escalonadoActivo = (env = process.env) => {
-  const v = String(env.PROGRAMADOR_ESCALONADO ?? '1').trim().toLowerCase();
-  return v !== '0' && v !== 'false' && v !== 'off' && v !== 'no';
-};
+    const escalonadoActivo = (env = process.env) => !/^(0|false|no|off)$/i.test(String(env.PROG_ESCALONADO ?? 'on').trim());
 if (escalonadoActivo(process.env)) {
         const { escalon } = obtenerEscalonActual(datos.estado);
         avanzarEscalonTrasEnvio(datos.estado);
