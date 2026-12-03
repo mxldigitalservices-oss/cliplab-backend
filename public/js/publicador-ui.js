@@ -302,30 +302,66 @@ export function montarPublicador(raiz, opciones = {}) {
     return el("span", { class: `pub-chip ${nivel || "neutro"}`, text: texto, ...(title ? { title } : {}) });
   }
 
-  function pintarCalendario() {
-    const cal = constancia.calendario;
-    const zona = cal && cal.zona ? ` · hora ${cal.zona}` : "";
-    calResumen.textContent = resumenCalendario(cal) + zona + (cal && cal.autoprogramar ? " · autoprogramación ACTIVA" : "");
-    if (!cal || !cal.total) {
-      calWrap.replaceChildren(el("div", { class: "pub-vacio", text: "No hay turnos asignados. Cada pieza que pongas en cola recibe su turno (fecha y hora) según el ritmo del programador; con PROG_AUTOPROGRAMAR=on se reparten solas." }));
-      return;
-    }
-    const partes = [];
-    for (const dia of cal.porDia) {
-      partes.push(el("div", { class: "pub-dia", text: etiquetaDia(dia.fecha) + ` · ${dia.turnos.length} ${dia.turnos.length === 1 ? "turno" : "turnos"}` }));
-      partes.push(el("table", {},
-        el("thead", {}, el("tr", {}, ["Turno", "Hora", "Clip", "Redes", "Código", "Estado"].map((t) => el("th", { text: t })))),
-        el("tbody", {}, dia.turnos.map((t) => el("tr", { "data-turno": t.turno },
+  function esTurnoPublicado(t) {
+  if (!t || typeof t !== "object") return false;
+  const est = String(t.estado || t.status || "").toLowerCase();
+  if (["publicado", "published", "completado", "done"].includes(est)) return true;
+  if (t.publicado === true || t.published === true) return true;
+  if (t.publicadoEn || t.publishedAt) return true;
+  return false;
+}
+
+function textoEstadoDirecto(t) {
+  if (esTurnoPublicado(t)) return "Publicado";
+  const est = String(t?.estado || t?.status || "").toLowerCase();
+  if (est === "programado" || t?.programado === true || t?.scheduled_publish_time || t?.scheduledAt || t?.hora) {
+    return "Programado";
+  }
+  if (["sin_turno", "no_programado", "unscheduled", "sin_programar"].includes(est)) {
+    return "No programado";
+  }
+  return "No publicado";
+}
+
+function pintarCalendario() {
+  const cal = constancia.calendario;
+  const zona = cal && cal.zona ? ` · hora ${cal.zona}` : "";
+  calResumen.textContent = resumenCalendario(cal) + zona + (cal && cal.autoprogramar ? " · autoprogramación ACTIVA" : "");
+  const diasActivos = (cal && Array.isArray(cal.porDia) ? cal.porDia : [])
+    .map((dia) => ({
+      ...dia,
+      turnos: (Array.isArray(dia.turnos) ? dia.turnos : []).filter((t) => !esTurnoPublicado(t)),
+    }))
+    .filter((dia) => dia.turnos.length > 0);
+
+  if (!cal || diasActivos.length === 0) {
+    calWrap.replaceChildren(el("div", { class: "pub-vacio", text: "No hay turnos pendientes. Todo lo publicado se limpia automáticamente del cuadro." }));
+    return;
+  }
+  const partes = [];
+  for (const dia of diasActivos) {
+    partes.push(el("div", { class: "pub-dia", text: etiquetaDia(dia.fecha) + ` · ${dia.turnos.length} ${dia.turnos.length === 1 ? "turno" : "turnos"}` }));
+    partes.push(el("table", {}, [
+      el("thead", {}, el("tr", {}, ["Turno", "Hora", "Clip", "Redes", "Código", "Estado"].map((t) => el("th", { text: t })))),
+      el("tbody", {}, dia.turnos.map((t) => {
+        const estadoLabel = textoEstadoDirecto(t);
+        const horaTexto = t.hora || (t.scheduledAt || t.programadoPara ? new Date(t.scheduledAt || t.programadoPara).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "No programado");
+        return el("tr", { "data-turno": t.turno }, [
           el("td", { text: "#" + t.turno }),
-          el("td", { class: "pub-hora", text: t.hora || "—" }),
+          el("td", { class: "pub-hora", text: horaTexto }),
           el("td", {}, tituloDe(t.clipId), el("small", { text: t.resumen || t.clipId || "" })),
           el("td", {}, t.redes.map((r) => el("span", { class: "pub-chip", text: nombreRed(r) }))),
           el("td", {}, t.publication_code ? el("span", { class: "pub-cod", title: t.publication_code, text: codigoCorto(t.publication_code) }) : "—"),
-          el("td", {}, el("span", { class: `pub-cuando ${t.estado === "vencido" ? "espera" : t.estado === "publicando" ? "ahora" : t.estado === "reintento" ? "espera" : "prog"}`, text: etiquetaTurno(t.estado) }),
-            el("small", { text: etiquetaOrigen(t.origen) + (t.proyectado ? " (estimado)" : "") + (Number.isFinite(t.enMinutos) && t.estado === "programado" ? " · " + enRelativo(Date.parse(t.estimadoEn || t.scheduledAt)) : "") + (t.error ? " · " + String(t.error).slice(0, 80) : "") })))))));
-    }
-    calWrap.replaceChildren(...partes);
+          el("td", {},
+            el("span", { class: `pub-cuando ${t.estado === "vencido" ? "espera" : t.estado === "publicando" ? "ahora" : t.estado === "reintento" ? "espera" : "prog"}`, text: estadoLabel }),
+            el("small", { text: etiquetaOrigen(t.origen) + (t.proyectado ? " (estimado)" : "") + (Number.isFinite(t.enMinutos) && t.estado === "programado" ? " · " + enRelativo(Date.parse(t.estimadoEn || t.scheduledAt)) : "") + (t.error ? " · " + String(t.error).slice(0, 80) : "") })
+          )
+        ]);
+      }))
+    ]));
   }
+  calWrap.replaceChildren(...partes);
+}
 
   function pintarFiltroBitacora() {
     const opciones = [["", "Todas"], ...REDES.filter((r) => r.id !== "tiktok").map((r) => [r.id, r.nombre])];
