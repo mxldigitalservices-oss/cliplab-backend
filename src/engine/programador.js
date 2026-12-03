@@ -1567,18 +1567,20 @@ export function programarSobranNocheFacebook(jobs = [], opts = {}) {
 }
 
 
+
 export function separarViejosParaFacebookYNuevos(items = [], opts = {}) {
   const {
     intervaloMinutos = 5,
     umbralNuevoMs = 2 * 60 * 60 * 1000,
     plataformas = ['facebook', 'instagram'],
     alternarPlataformas = true,
+    turnosOcupadosMs = [],
     baseMs = Date.now(),
   } = opts;
 
   const lista = Array.isArray(items) ? [...items] : [];
   const canales = Array.isArray(plataformas) && plataformas.length > 0
-    ? plataformas.map((p) => String(p).toLowerCase())
+    ? [...new Set(plataformas.map((p) => String(p).toLowerCase()))]
     : ['facebook', 'instagram'];
 
   const marcaTiempo = (x) => {
@@ -1590,41 +1592,73 @@ export function separarViejosParaFacebookYNuevos(items = [], opts = {}) {
   lista.sort((a, b) => marcaTiempo(a) - marcaTiempo(b));
 
   const corteNuevo = baseMs - umbralNuevoMs;
+  const idsAsignados = new Set();
   const viejos = [];
   const nuevos = [];
 
   for (const item of lista) {
+    const claveId = String(item?.id ?? item?._id ?? item?.codigo ?? '');
+    if (claveId && idsAsignados.has(claveId)) continue;
+    if (claveId) idsAsignados.add(claveId);
+
     const t = marcaTiempo(item);
     if (t > 0 && t >= corteNuevo) {
-      nuevos.push({ ...item, rolFlujo: 'nuevo-publicador-automatico', plataformas: canales });
+      nuevos.push({
+        ...item,
+        carrilExclusivo: 'nuevo-publicador-automatico',
+        bloqueadoParaProgramadorViejo: true,
+        plataformas: canales,
+      });
     } else {
-      viejos.push({ ...item, rolFlujo: 'viejo-programado-meta' });
+      viejos.push({
+        ...item,
+        carrilExclusivo: 'viejo-programado-meta',
+        bloqueadoParaAutoPublicador: true,
+      });
     }
   }
 
   const pasoMs = Math.max(1, Number(intervaloMinutos) || 5) * 60 * 1000;
-  let cursorMs = baseMs + pasoMs;
+  const ocupados = new Set(
+    (Array.isArray(turnosOcupadosMs) ? turnosOcupadosMs : [])
+      .map((n) => Math.floor(Number(n) / 60000))
+      .filter(Number.isFinite)
+  );
+
+  // Reloj independiente por plataforma para que Facebook e Instagram nunca colisionen
+  const relojPorCanal = {};
+  canales.forEach((c, idx) => {
+    relojPorCanal[c] = baseMs + (idx + 1) * pasoMs;
+  });
+
+  const reservarTurnoLibre = (canal) => {
+    let candidato = relojPorCanal[canal];
+    while (ocupados.has(Math.floor(candidato / 60000))) {
+      candidato += pasoMs;
+    }
+    ocupados.add(Math.floor(candidato / 60000));
+    relojPorCanal[canal] = candidato + pasoMs;
+    return candidato;
+  };
 
   const viejosProgramadosMeta = viejos.map((item, idx) => {
-    const scheduledUnix = Math.floor(cursorMs / 1000);
-    const scheduledIso = new Date(cursorMs).toISOString();
     const plataformaAsignada = alternarPlataformas
       ? canales[idx % canales.length]
       : canales.join('+');
 
-    if (!alternarPlataformas || idx % canales.length === canales.length - 1) {
-      cursorMs += pasoMs;
-    }
+    const turnoMs = alternarPlataformas
+      ? reservarTurnoLibre(plataformaAsignada)
+      : Math.max(...canales.map((c) => reservarTurnoLibre(c)));
 
     return {
       ...item,
       plataforma: plataformaAsignada,
       plataformas: canales,
-      programadoFacebook: canales.includes('facebook'),
-      programadoInstagram: canales.includes('instagram'),
+      programadoFacebook: alternarPlataformas ? plataformaAsignada === 'facebook' : canales.includes('facebook'),
+      programadoInstagram: alternarPlataformas ? plataformaAsignada === 'instagram' : canales.includes('instagram'),
       intervaloMinutos: Math.max(1, Number(intervaloMinutos) || 5),
-      scheduled_publish_time: scheduledUnix,
-      programadoPara: scheduledIso,
+      scheduled_publish_time: Math.floor(turnoMs / 1000),
+      programadoPara: new Date(turnoMs).toISOString(),
     };
   });
 
@@ -1633,5 +1667,6 @@ export function separarViejosParaFacebookYNuevos(items = [], opts = {}) {
     viejosProgramadosFacebook: viejosProgramadosMeta.filter((x) => x.programadoFacebook),
     viejosProgramadosInstagram: viejosProgramadosMeta.filter((x) => x.programadoInstagram),
     nuevosParaAutoPublicador: nuevos,
+    idsBloqueadosTotal: idsAsignados.size,
   };
 }
