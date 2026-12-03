@@ -411,7 +411,12 @@ function pintarBitacora() {
   bitWrap.replaceChildren(el("table", {}, [
     el("thead", {}, el("tr", {}, ["Fecha", "Red", "Clip", "Estado", "Diagnóstico"].map((t) => el("th", { text: t })))),
     el("tbody", {}, lista.map((f) => {
-      const d = diagnosticoDe(f);
+      const diagnosticoDe = (fila) => {
+  if (!fila || typeof fila !== 'object') return null;
+  if (fila.diagnostico && typeof fila.diagnostico === 'object') return fila.diagnostico;
+  return null;
+};
+const d = diagnosticoDe(f);
       const dg = d ? etiquetaDiagnostico(d.estado) : (f.estado === "publicado" ? etiquetaDiagnostico("") : null);
       return el("tr", {}, [
         el("td", { class: "pub-hora", text: fechaCorta(f.ts) }),
