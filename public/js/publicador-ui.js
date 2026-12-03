@@ -371,38 +371,62 @@ function pintarCalendario() {
     })));
   }
 
-  function pintarBitacora() {
-    const bit = constancia.bitacora;
-    bitResumen.textContent = resumenBitacora(bit) + (bit && bit.zona ? ` · hora ${bit.zona}` : "");
-    pintarFiltroBitacora();
-    const filas = (bit && Array.isArray(bit.filas) ? bit.filas : []).filter((f) => !filtroRed || f.red === filtroRed);
-    if (!filas.length) {
-      bitWrap.replaceChildren(el("div", { class: "pub-vacio", text: bit && bit.total ? "No hay envíos de esa red." : "Todavía no hay envíos. Cada publicación (programada o con “Publicar ahora”) deja aquí su fecha, hora exacta, código y diagnóstico." }));
-      return;
-    }
-    const MAX = 40;
-    const fila = (f) => {
-      const env = etiquetaEnvio(f.estado);
-      const d = f.diagnostico;
-      const dg = d ? etiquetaDiagnostico(d.estado) : (f.estado === "publicado" ? etiquetaDiagnostico("") : null);
-      const link = enlaceSeguro(f.permalink);
-      return el("tr", { "data-envio": f.id },
-        el("td", { class: "pub-hora", text: fechaHoraBitacora(f) }, f.origen === "directo" ? el("small", { text: "Publicar ahora" }) : null),
-        el("td", {}, el("span", { class: "pub-chip", text: f.etiqueta })),
-        el("td", {}, f.publication_code ? el("span", { class: "pub-cod", title: f.publication_code, text: codigoCorto(f.publication_code) }) : "—", el("small", { text: f.clipId ? tituloDe(f.clipId) : "" })),
-        el("td", {}, chipNivel(env.nivel, env.texto), el("small", { text: `Intento ${f.intento ?? 1}${f.via ? " · vía " + f.via : ""}` })),
-        el("td", {},
-          dg ? chipNivel(d ? d.nivel : dg.nivel, dg.texto) : el("span", { class: "pub-sub", text: "—" }),
-          d && d.resumen ? el("div", { class: "pub-diag", text: d.resumen }) : (!d && f.error ? el("div", { class: "pub-diag", text: f.error }) : null),
-          d && d.verificadoEn ? el("small", { text: "Verificado " + fechaLegible(d.verificadoEn) + " (" + enRelativo(d.verificadoEn) + ")" }) : null,
-          link ? el("div", { class: "pub-diag" }, el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "Ver publicación" })) : null));
-    };
-    bitWrap.replaceChildren(
-      el("table", {},
-        el("thead", {}, el("tr", {}, ["Fecha y hora exacta", "Red", "Código", "Envío", "Diagnóstico"].map((t) => el("th", { text: t })))),
-        el("tbody", {}, filas.slice(0, MAX).map(fila))),
-      filas.length > MAX ? el("div", { class: "pub-sub", text: `Mostrando los ${MAX} más recientes de ${filas.length}.` }) : null);
+  function esRegistroClipInexistente(item) {
+  if (!item || typeof item !== "object") return false;
+  const texto = [
+    item.estado,
+    item.status,
+    item.motivo,
+    item.razon,
+    item.error,
+    item.detalle,
+    item.mensaje,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return (
+    texto.includes("no existe") ||
+    texto.includes("fue eliminado") ||
+    texto.includes("clip no disponible") ||
+    texto.includes("no disponible")
+  );
+}
+
+function pintarBitacora() {
+  const bit = constancia.bitacora;
+  const entradasOriginales = Array.isArray(bit?.entradas) ? bit.entradas : [];
+  const entradasLimpias = entradasOriginales.filter((x) => !esRegistroClipInexistente(x));
+  if (bit && Array.isArray(bit.entradas)) {
+    bit.entradas = entradasLimpias;
   }
+  const bitActiva = bit ? { ...bit, entradas: entradasLimpias } : bit;
+  bitResumen.textContent = resumenBitacora(bitActiva) + (bit && bit.zona ? ` · hora ${bit.zona}` : "");
+  const lista = filtrarBitacora(bitActiva);
+  if (!lista.length) {
+    bitWrap.replaceChildren(el("div", { class: "pub-vacio", text: "Sin registros activos (los clips inexistentes se limpian automáticamente)." }));
+    return;
+  }
+  bitWrap.replaceChildren(el("table", {}, [
+    el("thead", {}, el("tr", {}, ["Fecha", "Red", "Clip", "Estado", "Diagnóstico"].map((t) => el("th", { text: t })))),
+    el("tbody", {}, lista.map((f) => {
+      const d = diagnosticoDe(f);
+      const dg = d ? etiquetaDiagnostico(d.estado) : (f.estado === "publicado" ? etiquetaDiagnostico("") : null);
+      return el("tr", {}, [
+        el("td", { class: "pub-hora", text: fechaCorta(f.ts) }),
+        el("td", {}, el("span", { class: "pub-chip", text: nombreRed(f.red) })),
+        el("td", {}, tituloDe(f.clipId), el("small", { text: f.clipId || "" })),
+        el("td", {}, el("span", { class: `pub-estado ${f.estado === "publicado" ? "ok" : f.estado === "error" ? "err" : "canc"}`, text: etiquetaEstado(f.estado) }), el("small", { text: (f.intentos > 1 ? `intento ${f.intentos} · ` : "") + (f.via || "") })),
+        el("td", { class: "pub-diag" },
+          dg ? el("span", { class: `pub-dg ${dg.cls}`, title: dg.titulo, text: dg.texto }) : null,
+          dg && d && d.detalle ? el("small", { class: "pub-dg-sub", text: d.detalle }) : null,
+          f.url ? el("a", { class: "pub-link", href: f.url, target: "_blank", rel: "noopener", text: "Ver publicación" }) : null,
+          f.motivo ? el("small", { text: f.motivo }) : null
+        )
+      ]);
+    }))
+  ]));
+}
 
   function pintar() {
     const on = !!estado.activo;
