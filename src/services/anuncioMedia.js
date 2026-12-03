@@ -147,3 +147,24 @@ export async function prepararAnuncioConOverlay({
 
   return { ok: true, archivo: salidaMp4, duracionSeg, overlay: overlayPath };
 }
+
+export const CONFIG_COLA_CLIPLAB = {
+  colaActivaMin: 30,
+  colaActivaMax: 45,
+  topeMaximoCola: 150,
+  loteLocalMin: 20,
+  loteLocalMax: 30,
+};
+
+export function evaluarEstadoColaCliplab(totalEnCola = 0) {
+  const actual = Number(totalEnCola) || 0;
+  return {
+    actual,
+    alcanzoTopeMaximo: actual >= CONFIG_COLA_CLIPLAB.topeMaximoCola,
+    debePausarCaptura: actual >= CONFIG_COLA_CLIPLAB.colaActivaMax,
+    rangoIdeal:
+      actual >= CONFIG_COLA_CLIPLAB.colaActivaMin &&
+      actual <= CONFIG_COLA_CLIPLAB.colaActivaMax,
+    config: CONFIG_COLA_CLIPLAB,
+  };
+}
