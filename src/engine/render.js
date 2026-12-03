@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { existsSync as existeArchivoSync } from "node:fs";
 import path from 'node:path';
 import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
@@ -418,7 +419,7 @@ let logoPropio = null;
   if (!bannerInicioRuta && process.env.CTA_BANNER_AUTO !== "0") {
     try {
       const rutaCta = "assets/cta-banner.png";
-      if (fs.existsSync(rutaCta)) {
+      if (existeArchivoSync(rutaCta)) {
         const mCta = await medirSalida(salida);
         const dCta = Number(mCta.duracion || salidaTotal || 0);
         const durCta = Math.min(dCta, Number(process.env.CTA_BANNER_SEG || 8));
