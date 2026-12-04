@@ -242,4 +242,20 @@ router.post("/marketing/borrar-lote", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+
+// === DESTRABAR TRABAJO ACTIVO ===
+router.post("/trabajos/:id/destrabar", async (req, res, next) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    if (!id) return res.status(400).json({ ok: false, error: "ID requerido" });
+    if (typeof store.fallar === "function") {
+      await store.fallar(id, "Detenido manualmente desde el panel (30%)", { motivo: "destrabado_panel" });
+    } else if (typeof store.actualizar === "function") {
+      await store.actualizar(id, { estado: "error", etapa: "Detenido manualmente desde el panel", progreso: 100 });
+    }
+    if (typeof store.guardarYa === "function") await store.guardarYa();
+    res.json({ ok: true, id });
+  } catch (e) { next(e); }
+});
+
 export default router;
