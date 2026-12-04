@@ -1729,3 +1729,71 @@ export function resumenTablaProgramadosYPublicados({
     filas,
   };
 }
+
+export function depurarCicloMadrugada(jobs = [], opts = {}) {
+  const {
+    ahoraMs = Date.now(),
+    horaInicioVentana = 5,
+    horaFinVentana = 6,
+    horaCorteTotal = 7,
+    maxClipsImpacto = 8,
+  } = opts;
+
+  if (!Array.isArray(jobs) || jobs.length === 0) {
+    return { seleccionados: [], descartados: [], totalEvaluados: 0 };
+  }
+
+  const fechaAhora = new Date(ahoraMs);
+  const horaActual = fechaAhora.getHours();
+  if (horaActual < horaFinVentana) {
+    return { seleccionados: jobs, descartados: [], totalEvaluados: jobs.length };
+  }
+
+  const puntuarClip = (job) => {
+    let score = 0;
+    const texto = String(job?.titulo || job?.title || job?.descripcion || job?.caption || job?.texto || "").trim();
+    const duracion = Number(job?.duracionSeg || job?.duracion || job?.duration || 0);
+    if (texto.length >= 12) score += 2;
+    if (duracion >= 15 && duracion <= 60) score += 3;
+    else if (duracion > 0) score += 1;
+    if (Number(job?.prioridad || 0) > 0) score += Number(job.prioridad);
+    return score;
+  };
+
+  const esDeMadrugada = (job) => {
+    const raw = job?.piezaCreadaEn || job?.creadoEn || job?.scheduledAt || job?.programadoPara;
+    const ms = typeof raw === "number" ? raw : Date.parse(raw || "");
+    if (!Number.isFinite(ms)) return false;
+    const d = new Date(ms);
+    const mismoDia = d.getFullYear() === fechaAhora.getFullYear() &&
+      d.getMonth() === fechaAhora.getMonth() &&
+      d.getDate() === fechaAhora.getDate();
+    return mismoDia && d.getHours() >= horaInicioVentana && d.getHours() < horaFinVentana;
+  };
+
+  const elegibles = jobs.filter((j) => (j?.status === "queued" || !j?.status) && esDeMadrugada(j));
+  const ordenados = [...elegibles].sort((a, b) => puntuarClip(b) - puntuarClip(a));
+  const corteAlcanzado = horaActual >= horaCorteTotal;
+  const cupo = corteAlcanzado ? 0 : Math.max(0, Number(maxClipsImpacto) || 0);
+
+  const seleccionados = ordenados.slice(0, cupo);
+  const idsSeleccionados = new Set(seleccionados.map((j, idx) => j?.id ?? j?._id ?? j?.codigo ?? idx));
+  const ahoraIso = new Date(ahoraMs).toISOString();
+
+  const descartados = ordenados
+    .filter((j, idx) => !idsSeleccionados.has(j?.id ?? j?._id ?? j?.codigo ?? idx))
+    .map((j) => ({
+      ...j,
+      status: "cancelled",
+      archivado: true,
+      motivoArchivo: corteAlcanzado ? "corte_7am" : "bajo_impacto_madrugada",
+      archivadoEn: ahoraIso,
+    }));
+
+  return {
+    seleccionados,
+    descartados,
+    totalEvaluados: elegibles.length,
+    corteAplicado: corteAlcanzado,
+  };
+}
