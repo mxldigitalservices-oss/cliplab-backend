@@ -151,7 +151,7 @@
     const bar = document.createElement('div');
     bar.className = 'cl-dual-bar';
     bar.dataset.dualKey = key;
-    bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.14);font-size:12px;';
+    bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.14);font-size:12px;grid-column:1 / -1;width:100%;';
 
     const chkAll = document.createElement('input');
     chkAll.type = 'checkbox';
