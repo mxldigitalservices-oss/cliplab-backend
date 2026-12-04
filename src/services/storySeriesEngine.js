@@ -223,7 +223,7 @@ export async function procesarSerie({ texto, rate = '+0%', pitch = '+0Hz', salid
   return fs.existsSync(salidaMp3) ? salidaMp3 : null;
 }
 
-async function procesarSerie({
+async function procesarSerie_duplicada({
   trabajo, video, dirTrabajo, signal, transcribir, avanceDe, avanzarJob = () => {},
   almacen = storeDefecto, cola = colaSeries, renderizar = renderizarClip, perfiles = perfilesDeTrabajo, clipsDir = config.clipsDir,
 }) {
