@@ -2,7 +2,7 @@
 //  - Motor heuristico determinista (siempre disponible).
 //  - Ollama local opcional (OLLAMA_MODEL / OLLAMA_URL); si no responde, se cae solo al heuristico, sin lanzar error.
 import { generarCandidatosTitulo, puntuarTitulo, cortarLimpio, limpiarTextoBase } from './titulos.js';
-import { construirInstruccionOllamaClip, normalizarHashtagsClip } from '../services/anuncioMedia.js';
+import { REGLAS_OLLAMA_CLIP, construirInstruccionOllamaClip, normalizarHashtagsClip } from '../services/anuncioMedia.js';
 
 export const ANGULOS = ['error_comun', 'cifra_dato', 'contraste', 'pregunta_abierta', 'beneficio_directo', 'autoridad', 'tension_reality', 'chisme_confidencia'];
 export const VEREDICTOS = ['publicar', 'ajustar_inicio', 'descartar'];
@@ -424,12 +424,14 @@ function ollamaActivo(opciones = {}) {
 }
 
 function promptOllama({ texto, duracion, instruccion, base }) {
+  const guiaClip = construirInstruccionOllamaClip({ vertical: base.angulo, contexto: instruccion });
   return [
     'Eres editor de marketing para videos cortos en español. Analiza este bloque de ~' + Math.round(duracion) + ' segundos.',
-    instruccion ? 'Tema o instrucción del usuario: ' + instruccion : '',
+    guiaClip,
+    'Enfócate en el discurso real y el valor central del clip; ignora menciones de anuncios, pausas comerciales o relleno.',
     'Transcripción:\n"""\n' + texto.slice(0, 3500) + '\n"""',
-    'Ángulo sugerido: ' + base.angulo + '. Responde SOLO con JSON con estas claves: ',
-    '{"gancho": frase de apertura de máximo 12 palabras, "tituloPrincipal": título de 40 a 70 caracteres sin clickbait vacío ni muletillas, "copy": descripción de máximo 280 caracteres, "cta": llamado a la acción corto, "hashtags": [hasta 6 etiquetas sin #]}',
+    'Responde SOLO con JSON con estas claves: ',
+    `{"gancho": frase de apertura de máximo 12 palabras, "tituloPrincipal": título de 40 a 70 caracteres sin clickbait vacío ni muletillas, "copy": descripción conversacional de máximo 280 caracteres, "cta": llamado a la acción corto, "hashtags": [entre ${REGLAS_OLLAMA_CLIP.minHashtags} y ${REGLAS_OLLAMA_CLIP.maxHashtags} etiquetas puntuales sin #]}`,
   ].filter(Boolean).join('\n');
 }
 
@@ -491,9 +493,9 @@ function mezclarOllama(base, ia, { texto, instruccion }) {
   }
   if (ia.copy && ia.copy.length >= 20) { salida.copy = ia.copy; usado = true; }
   if (ia.cta && ia.cta.length >= 5) { salida.cta = ia.cta; usado = true; }
-  const etiquetas = ia.hashtags.map((t) => plano(String(t)).replace(/[^a-z0-9]/g, '')).filter((t) => t.length >= 3);
-  if (etiquetas.length >= 2) {
-    salida.hashtags = [...new Set([...etiquetas, ...base.hashtags.map((h) => h.slice(1))])].slice(0, 7).map((t) => '#' + t);
+  const etiquetas = normalizarHashtagsClip([...(ia.hashtags || []), ...(base.hashtags || [])]);
+  if (etiquetas.length >= REGLAS_OLLAMA_CLIP.minHashtags) {
+    salida.hashtags = etiquetas;
     usado = true;
   }
   if (!usado) return base;
