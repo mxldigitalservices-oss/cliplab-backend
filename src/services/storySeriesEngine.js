@@ -209,7 +209,7 @@ export function metadatosSerie({ titulo, episodios, serieId, hashtags = ['#histo
  * Todo o nada: si un episodio falla se borran los demas (una serie con huecos rompe el orden de publicacion).
  */
 export 
-async function sintetizarVozSerieEdgeTts({ texto, rate = '+0%', pitch = '+0Hz', salidaMp3 }) {
+export async function procesarSerie({ texto, rate = '+0%', pitch = '+0Hz', salidaMp3 }) {
   const limpio = String(texto || '').replace(/\s+/g, ' ').trim();
   if (!limpio) return null;
   const binEdge = process.env.EDGE_TTS_BIN || (fs.existsSync('/home/josecolorvision/.local/bin/edge-tts') ? '/home/josecolorvision/.local/bin/edge-tts' : 'edge-tts');
