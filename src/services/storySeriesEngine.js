@@ -44,6 +44,30 @@ export const SERIE = Object.freeze({
   COLCHON_FIN: 0.25,     // respiro despues de la ultima palabra
   PAUSA_MIN: 0.25,       // hueco entre palabras que se acepta como corte de respaldo
 });
+
+const RUTA_PROGRESO_SERIE = fs.existsSync('/data')
+  ? '/data/series-progreso.json'
+  : '/tmp/cliplab-series-progreso.json';
+
+function claveFuenteSerie(fuente) {
+  return String(fuente || 'video_sin_fuente').trim();
+}
+
+function cargarProgresoSerieLote5() {
+  try {
+    if (!fs.existsSync(RUTA_PROGRESO_SERIE)) return {};
+    return JSON.parse(fs.readFileSync(RUTA_PROGRESO_SERIE, 'utf8') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function guardarProgresoSerieLote5(datos) {
+  try {
+    fs.writeFileSync(RUTA_PROGRESO_SERIE, JSON.stringify(datos, null, 2), 'utf8');
+  } catch { /* ignorar si no hay permisos de escritura */ }
+}
+
 const redondear = (x) => Math.round(x * 1000) / 1000;
 
 /**
@@ -52,7 +76,7 @@ const redondear = (x) => Math.round(x * 1000) / 1000;
  */
 export function planificarSerie({
   palabras, duracionVideo, duracion = SERIE.DURACION,
-  maxRelleno = num('SERIE_MAX_RELLENO_SEG', 6), minUltimo = num('SERIE_MIN_ULTIMO_SEG', 20), maxPartes = num('SERIE_MAX_PARTES', 30),
+  maxRelleno = num('SERIE_MAX_RELLENO_SEG', 6), minUltimo = num('SERIE_MIN_ULTIMO_SEG', 20), maxPartes = num('SERIE_MAX_PARTES', 5),
 } = {}) {
   const total = Number(duracionVideo);
   if (!Number.isFinite(total) || total <= 0) throw new AppError('Se necesita la duracion del video para dividirlo en una serie.', { status: 422, codigo: 'SIN_DURACION' });
@@ -328,6 +352,21 @@ async function procesarSerie({
       episodios: registros.map((reg, i) => ({ clipId: reg.id, parte: i + 1, total, rutaVideo: path.join(clipsDir, path.basename(almacen.buscar(reg.id).url)), caption: meta[i].caption })),
     });
   }
+  try {
+    const _ultimoEp = plan?.episodios?.[plan.episodios.length - 1];
+    const _sigInicio = _ultimoEp && !_ultimoEp.ultimo ? Number(_ultimoEp.fin) : null;
+    const _mapa = cargarProgresoSerieLote5();
+    const _c = claveFuenteSerie(opciones?.fuente || opciones?.url || video?.url || video?.archivo || serieId);
+    const _acum = Number(_mapa[_c]?.partesEmitidas || 0) + Number(total || 0);
+    _mapa[_c] = {
+      serieId,
+      partesEmitidas: _acum,
+      siguienteInicio: _sigInicio,
+      completado: Boolean(!_sigInicio),
+      actualizadoEn: new Date().toISOString(),
+    };
+    guardarProgresoSerieLote5(_mapa);
+  } catch { /* no bloquear el retorno */ }
   logger.info('Serie generada', { serieId, partes: total, omitido: plan.omitido, publicacion: Boolean(publicacion) });
   return { serieId, partes: total, omitido: plan.omitido, publicacion };
 }
