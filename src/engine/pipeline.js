@@ -12,7 +12,7 @@ import { planificarSegmentos, leerHistorial, registrarPasada } from './segmentos
 import { generarMarketing } from './marketing.js';
 import { ajustarAFrases, cortesEnCaliente, planDePlanos } from './editorial.js';
 import { analizarBloqueLocal, enriquecerClip } from './cerebro-marketing.js';
-import { AJUSTES, curarVideo, fichaDeVentana, armarRevisionTecnica } from './curador.js';
+import { AJUSTES, curarVideo, fichaDeVentana, armarRevisionTecnica, aplicarModoInvitadoClips } from './curador.js';
 import { detalleDeError } from '../utils/run.js';
 import { borrarUpload } from '../upload.js';
 import { construirAssEstilo } from '../estilos-subtitulos.js';
@@ -444,7 +444,21 @@ export async function procesarClip(trabajo, signal) {
             curado = curar([]);
             reiniciado = curado.clips.length > 0;
           }
-          if (curado.clips.length > 0) {
+          if (curado.clips.length > 0 && trabajo && trabajo.modoInvitado) {
+          curado = {
+            ...curado,
+            clips: aplicarModoInvitadoClips(
+              curado.clips,
+              { palabras: palabrasFuente, frases: curado.frases || [] },
+              {
+                modoInvitado: true,
+                incluirPreguntaPresentador: trabajo.incluirPreguntaPresentador !== false,
+                tipoTransicion: trabajo.tipoTransicion || "corte-directo",
+              }
+            ),
+          };
+        }
+        if (curado.clips.length > 0) {
             plan = { segmentos: curado.clips, faltantes: Math.max(0, curado.objetivo - curado.clips.length) };
             logger.info('Curaduria completada', { id, clips: curado.clips.length, frases: curado.frases, candidatos: curado.candidatos });
           }
