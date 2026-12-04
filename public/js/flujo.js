@@ -448,7 +448,49 @@ $('form-encolar').addEventListener('submit', async (ev) => {
       e.ayudas.mostrarAviso('Subiendo el archivo: no cierres esta pestaña hasta que termine.', 'info', 0);
     }
     try {
-      const { url, ...opciones } = entrada.cuerpo;
+      const modoSerie = Boolean($("chk-modo-serie") && $("chk-modo-serie").checked);
+        if (modoSerie) {
+          const tituloSerie = ($("input-serie-titulo") && $("input-serie-titulo").value.trim()) || "";
+          const intervaloRaw = $("input-serie-intervalo") && $("input-serie-intervalo").value.trim();
+          const intervaloMin = intervaloRaw ? Number(intervaloRaw) : undefined;
+          let respuestaSerie;
+          if (entrada.archivo) {
+            const fd = new FormData();
+            fd.append("archivo", entrada.archivo);
+            if (tituloSerie) fd.append("titulo", tituloSerie);
+            if (Number.isFinite(intervaloMin) && intervaloMin > 0) fd.append("intervaloMin", String(intervaloMin));
+            fd.append("publicar", "true");
+            const r = await fetch("/api/series", { method: "POST", body: fd });
+            respuestaSerie = await r.json();
+            if (!r.ok || respuestaSerie.ok === false) throw new Error(respuestaSerie.error || "Error al crear serie");
+          } else {
+            const r = await fetch("/api/series", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url: entrada.cuerpo.url,
+                titulo: tituloSerie || undefined,
+                intervaloMin: Number.isFinite(intervaloMin) && intervaloMin > 0 ? intervaloMin : undefined,
+                publicar: true,
+              }),
+            });
+            respuestaSerie = await r.json();
+            if (!r.ok || respuestaSerie.ok === false) throw new Error(respuestaSerie.error || "Error al crear serie");
+          }
+          $("input-url").value = "";
+          $("input-archivo").value = "";
+          $("input-instruccion").value = "";
+          if ($("input-colaborador")) $("input-colaborador").value = "";
+          if ($("input-serie-titulo")) $("input-serie-titulo").value = "";
+          if ($("input-serie-intervalo")) $("input-serie-intervalo").value = "";
+          sincronizarOrigen();
+          e.ayudas.mostrarAviso("Serie en cola: las partes se generarán en secuencia con contexto.", "ok");
+          e.abierto = "";
+          e.ayudas.activarVista("proyectos", false);
+          e.ayudas.sondearYa();
+          return;
+        }
+        const { url, ...opciones } = entrada.cuerpo;
       await encolarVideo(url, opciones, entrada.archivo || null);
       $('input-url').value = '';
       $('input-archivo').value = '';
