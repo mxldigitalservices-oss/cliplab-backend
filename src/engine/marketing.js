@@ -331,10 +331,11 @@ const CTAS = [
 ];
 const PLANTILLAS_TITULO = [
   (t) => t,
-  (t) => `${t}: lo que casi nadie te cuenta`,
-  (t) => `Lo esencial de ${t}`,
-  (t) => `Esto cambia cómo ves ${t}`,
-  (t) => `${t}: la idea clave`,
+  (t) => `¿Qué hay detrás de ${t}?`,
+  (t) => `El giro real en ${t}`,
+  (t) => `Mira este detalle sobre ${t}`,
+  (t) => `Así se mueve ${t} hoy`,
+  (t) => `Lo que se comenta de ${t}`,
 ];
 const MULETILLAS = /^(mira|oye|bueno|pues|entonces|ok|okay|so|look|y|pero|o sea|eh+|mm+|um+)[,\s]+/i;
 
