@@ -604,8 +604,14 @@ export function crearProgramador(o = {}) {
     if (hora < cfg.horaDesde || hora >= cfg.horaHasta) return { ok: false, motivo: 'fuera-de-horario', sucio };
     if (ms < plan.desde) return { ok: false, motivo: 'fuera-de-horario', sucio };
     if (false && ejecucionesDelDia(ms) >= plan.objetivo) return { ok: false, motivo: 'cupo-diario', sucio };
-    // 3) Cadencia irregular entre ejecuciones.
-    if (ms < datos.estado.proximaEjecucionMin) return { ok: false, motivo: 'espera-cadencia', sucio };
+  // 3) Cadencia irregular entre ejecuciones (salvo reintento transitorio vencido).
+  const tieneReintentoListo = datos.jobs.some((j) =>
+    j.status === 'queued' &&
+    j.attempts > 0 &&
+    Date.parse(j.scheduledAt) <= ms &&
+    Object.values(j.resultados || {}).some((r) => r && !r.ok && r.transitorio !== false)
+  );
+  if (!tieneReintentoListo && ms < datos.estado.proximaEjecucionMin) return { ok: false, motivo: 'espera-cadencia', sucio };
     // 4) Trabajo vencido mas antiguo.
     const job = datos.jobs
       // Ritmo fijo: un trabajo "por ritmo" con fecha puesta por el sistema (autoFecha) no espera a esa fecha futura: sale en el siguiente turno.
@@ -924,7 +930,7 @@ if (escalonadoActivo(process.env)) {
       await marcarPurgado(job, v, ms);
       purgados.push({ jobId: job.id, clipId: job.clipId, motivo: v.motivo });
     }
-    if (purgados.length && cfg.reajustarVencidos) await recalcularCola(ms, { motivo: 'purga' });
+    if (purgados.length) await recalcularCola(ms, { motivo: 'purga' });
     return { revisados: enCola.length, purgados };
   }
 
@@ -944,7 +950,7 @@ if (escalonadoActivo(process.env)) {
       await marcarPurgado(job, { motivo, detalle: detalle || 'El clip ' + id + ' fue eliminado' }, ms);
       cancelados.push(job.id);
     }
-    if (cancelados.length && cfg.reajustarVencidos) await recalcularCola(ms, { motivo: 'borrado' });
+    if (cancelados.length) await recalcularCola(ms, { motivo: 'borrado' });
     return { cancelados, enCurso: propios.filter((j) => j.status === 'running').map((j) => j.id) };
   }
 
