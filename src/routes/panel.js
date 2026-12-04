@@ -132,6 +132,7 @@ router.post('/encolar', subida, async (req, res, next) => {
       modo,
       instruccion,
       estiloSubtitulos,
+      modoInvitado: Boolean(cuerpo?.modoInvitado),
       ajustes,
     });
 
