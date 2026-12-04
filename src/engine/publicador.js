@@ -19,6 +19,7 @@ import { opcionesLanzamiento } from './chromium.js';
 import * as instagramOficial from '../services/instagramPublisher.js';
 import * as facebookOficial from '../services/facebookPublisher.js';
 import { store as almacenDefecto } from '../storage/store.js';
+import { REGLAS_OLLAMA_CLIP, normalizarHashtagsClip } from '../services/anuncioMedia.js';
 
 export const REDES_SOPORTADAS = ['tiktok', 'instagram', 'facebook'];
 
@@ -697,7 +698,39 @@ const ig = o.instagramOficial || instagramOficial;
   };
   // Primera descripcion con texto (una cadena vacia no cuenta): antes un "" publicaba el clip sin descripcion.
   const descEfectiva = descripcionEfectiva(clip);
-  const material = { rutaVideo: clip.rutaVideo, texto: armarTexto(descEfectiva, clip.etiquetas) };
+  const curarMaterialPorCanal = (red) => {
+  const tagsCanal = normalizarHashtagsClip(clip.etiquetas || []).slice(0, REGLAS_OLLAMA_CLIP.maxHashtags);
+  const baseLimpia = String(descEfectiva || "").trim();
+  const tituloClip = String(clip.titulo || clip.tituloPrincipal || clip.gancho || "").trim();
+
+  if (red === "facebook") {
+    const partesFb = [];
+    if (tituloClip && !baseLimpia.toLowerCase().includes(tituloClip.toLowerCase())) {
+      partesFb.push(tituloClip);
+    }
+    if (baseLimpia) {
+      partesFb.push(baseLimpia);
+    }
+    const textoFb = partesFb.join("\n\n").trim();
+    return {
+      rutaVideo: clip.rutaVideo,
+      texto: armarTexto(textoFb, tagsCanal),
+    };
+  }
+
+  if (red === "instagram") {
+    const textoIg = baseLimpia || tituloClip;
+    return {
+      rutaVideo: clip.rutaVideo,
+      texto: armarTexto(textoIg, tagsCanal),
+    };
+  }
+
+  return {
+    rutaVideo: clip.rutaVideo,
+    texto: armarTexto(baseLimpia || tituloClip, tagsCanal),
+  };
+};
 
   try {
     const redesOrdenadas = [...listas].sort((a, b) => {
