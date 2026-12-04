@@ -386,7 +386,8 @@ export function analizarBloqueLocal(entrada = {}) {
   const variantes = construirVariantes({ frases, gancho, angulo, transcripcion: texto, instruccion, tituloVideo });
   const tituloPrincipal = variantes[0]?.titulo || tituloVideo || cortarLimpio(gancho, 70) || 'Clip destacado';
   const ev = evaluarBloque({ texto, frases, duracion, ganchoPuntos: g.puntos, muletillas, angulo, instruccion });
-  const cta = CTAS[angulo][hash(texto + angulo) % CTAS[angulo].length];
+  const poolCta = CTAS[angulo] || CTAS.beneficio_directo;
+  const cta = poolCta[(hash(texto + angulo + String(duracion || 0)) + Math.floor(Math.random() * poolCta.length)) % poolCta.length];
 
   return {
     gancho,
