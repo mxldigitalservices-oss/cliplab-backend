@@ -208,7 +208,6 @@ export function metadatosSerie({ titulo, episodios, serieId, hashtags = ['#histo
  * Corre una serie completa dentro de un trabajo de la cola normal (ya con el video descargado/validado).
  * Todo o nada: si un episodio falla se borran los demas (una serie con huecos rompe el orden de publicacion).
  */
-export 
 export async function procesarSerie({ texto, rate = '+0%', pitch = '+0Hz', salidaMp3 }) {
   const limpio = String(texto || '').replace(/\s+/g, ' ').trim();
   if (!limpio) return null;
