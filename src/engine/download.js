@@ -35,9 +35,11 @@ const ESTRATEGIAS = [
 export function planDeEstrategias(hayCookies) {
   const vistos = new Set();
   const plan = [];
-  const ordenadas = [...ESTRATEGIAS].sort((a, b) => Number(a.cookies) - Number(b.cookies));
+  const ordenadas = hayCookies
+    ? [...ESTRATEGIAS].sort((a, b) => Number(b.cookies) - Number(a.cookies))
+    : [...ESTRATEGIAS].sort((a, b) => Number(a.cookies) - Number(b.cookies));
   for (const estrategia of ordenadas) {
-    const e = { ...estrategia, cookies: false };
+    const e = { ...estrategia, cookies: Boolean(hayCookies && estrategia.cookies) };
     const clave = [e.formato, e.clientes, e.cookies].join('|');
     if (vistos.has(clave)) continue;
     vistos.add(clave);
