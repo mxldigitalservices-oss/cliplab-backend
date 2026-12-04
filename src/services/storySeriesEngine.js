@@ -1,4 +1,9 @@
 // ---------------------------------------------------------------------------
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { prepararNarracionCorte } from './narradorIntencionSerie.js';
+const execFileAsync = promisify(execFile);
+
 // Historias seriadas: un video largo -> episodios verticales (9:16) de EXACTAMENTE 60 s, con cortes limpios de frase.
 //
 //  Como se logran "60 s exactos" Y "cortes limpios" a la vez:
@@ -179,7 +184,23 @@ export function metadatosSerie({ titulo, episodios, serieId, hashtags = ['#histo
  * Corre una serie completa dentro de un trabajo de la cola normal (ya con el video descargado/validado).
  * Todo o nada: si un episodio falla se borran los demas (una serie con huecos rompe el orden de publicacion).
  */
-export async function procesarSerie({
+export 
+async function sintetizarVozSerieEdgeTts({ texto, rate = '+0%', pitch = '+0Hz', salidaMp3 }) {
+  const limpio = String(texto || '').replace(/\s+/g, ' ').trim();
+  if (!limpio) return null;
+  const binEdge = process.env.EDGE_TTS_BIN || (fs.existsSync('/home/josecolorvision/.local/bin/edge-tts') ? '/home/josecolorvision/.local/bin/edge-tts' : 'edge-tts');
+  const voz = process.env.SERIE_TTS_VOICE || 'es-DO-EmilioNeural';
+  await execFileAsync(binEdge, [
+    '--voice', voz,
+    '--rate', String(rate || '+0%'),
+    '--pitch', String(pitch || '+0Hz'),
+    '--text', limpio,
+    '--write-media', salidaMp3,
+  ], { timeout: 45000 });
+  return fs.existsSync(salidaMp3) ? salidaMp3 : null;
+}
+
+async function procesarSerie({
   trabajo, video, dirTrabajo, signal, transcribir, avanceDe, avanzarJob = () => {},
   almacen = storeDefecto, cola = colaSeries, renderizar = renderizarClip, perfiles = perfilesDeTrabajo, clipsDir = config.clipsDir,
 }) {
@@ -242,10 +263,37 @@ export async function procesarSerie({
           }
         }
         avanzar('Renderizando 9:16 (parte ' + ep.parte + '/' + total + ')', 60);
-        const r = await renderizar({
+        let narracionSerie = null;
+      try {
+        const rutaMp3Serie = path.join(dirEp, 'narracion_serie.mp3');
+        const prep = await prepararNarracionCorte({
+          planCorte: {
+            numero: ep.parte,
+            inicioSeg: ep.inicio,
+            finSeg: ep.fin,
+            esUltimoCorte: Boolean(ep.ultimo),
+          },
+          planPuntero: { titulo: meta[i]?.titulo_parte || tituloSerie },
+          intencionManual: opciones.intencionNarracion || 'auto',
+          sintetizarVocFn: async ({ texto, rate, pitch }) => {
+            try {
+              return await sintetizarVozSerieEdgeTts({ texto, rate, pitch, salidaMp3: rutaMp3Serie });
+            } catch (errVoz) {
+              store_warn(almacen, 'Fallo edge-tts en parte ' + ep.parte + ': ' + errVoz.message, serieId);
+              return null;
+            }
+          },
+        });
+        narracionSerie = prep?.narracion || null;
+      } catch (errPrep) {
+        store_warn(almacen, 'Narracion omitida en parte ' + ep.parte + ': ' + errPrep.message, serieId);
+      }
+
+      const r = await renderizar({
           entrada: video.archivo, salida, inicio: ep.inicio, duracion: ep.contenido, subtitulos, modo: perfil[i].modo,
           cortes: [{ desde: 0, hasta: ep.contenido, plano: 'medio' }],   // un solo plano: activa el seguimiento del sujeto (OpenCV)
-          duracionExacta: duracion, signal, onProgreso: (f) => avanzar('Renderizando 9:16 (parte ' + ep.parte + '/' + total + ')', 60 + f * 37),
+          duracionExacta: duracion,
+        audioNarracionSerie: narracionSerie?.audioTemp || null, signal, onProgreso: (f) => avanzar('Renderizando 9:16 (parte ' + ep.parte + '/' + total + ')', 60 + f * 37),
         });
         hechos.push({ clipId, salida });
         if (Number.isFinite(r.duracion) && Math.abs(r.duracion - duracion) > 0.25) {

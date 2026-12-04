@@ -211,7 +211,7 @@ async function medirSalida(ruta) {
 }
 
 export async function renderizarClip(opciones) {
-  const { entrada, salida, inicio = 0, duracion, subtitulos = null, modo = 'recorte', onProgreso, signal, logo: opcionLogo, cortes = null, ajustes: opcionAjustes, duracionExacta = null } = opciones;
+  const { entrada, salida, inicio = 0, duracion, subtitulos = null, modo = 'recorte', onProgreso, signal, logo: opcionLogo, cortes = null, ajustes: opcionAjustes, duracionExacta = null, audioNarracionSerie = null } = opciones;
 
   const desde = Number(inicio);
   const largo = Math.min(Number(duracion), config.maxClipSeconds);
@@ -312,15 +312,37 @@ let logoPropio = null;
   const preset = presetLigero(config.videoPreset);
 
   // Orden importante: -ss/-i del video, luego -i del logo y despues las opciones de salida (-t, -map...).
-  const args = [
+  const tieneNarracionSerie = Boolean(audioNarracionSerie && (await existe(audioNarracionSerie)));
+const idxNarracion = 1 + (logo ? 1 : 0) + (logoPropio ? 1 : 0);
+
+let filtroFinalConVoz = filtroFinal;
+let mapaAudioConVoz = mapaAudio;
+let filtroAudioSimpleConVoz = filtroAudioSimple;
+
+if (tieneNarracionSerie) {
+  const fuenteBaseAudio = mapaAudio === '0:a:0?' ? '[0:a:0]' : mapaAudio;
+  const cadenaVoz = `[${idxNarracion}:a]aresample=44100,volume=1.15[voz_serie]`;
+  const cadenaMezcla = `${fuenteBaseAudio}[voz_serie]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a_serie_mix]`;
+
+  if (filtroAudioSimpleConVoz) {
+    filtroFinalConVoz = `${filtroFinalConVoz ? filtroFinalConVoz + ';' : ''}${filtroAudioSimpleConVoz}[a_base_aj];${cadenaVoz};[${'a_base_aj'}][voz_serie]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a_serie_mix]`;
+    filtroAudioSimpleConVoz = '';
+  } else {
+    filtroFinalConVoz = `${filtroFinalConVoz ? filtroFinalConVoz + ';' : ''}${cadenaVoz};${cadenaMezcla}`;
+  }
+  mapaAudioConVoz = '[a_serie_mix]';
+}
+
+const args = [
     '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y',
     '-ss', String(desde), '-i', entrada,
     ...(logo ? ['-i', logo] : []),
     ...(logoPropio ? ['-i', logoPropio.ruta] : []),
+    ...(tieneNarracionSerie ? ['-i', audioNarracionSerie] : []),
     '-t', String(exacta || (velocidadAj === 1 ? largo : largoSalida)),   // con velocidad se corta en la duracion real de salida (sin cola de video sin audio)
-    '-filter_complex', filtroFinal,
-    '-map', mapaVideo, '-map', mapaAudio,
-    ...(filtroAudioSimple ? ['-af', filtroAudioSimple] : []),
+    '-filter_complex', filtroFinalConVoz,
+    '-map', mapaVideo, '-map', mapaAudioConVoz,
+    ...(filtroAudioSimpleConVoz ? ['-af', filtroAudioSimpleConVoz] : []),
     '-c:v', 'libx264', '-preset', preset, '-crf', String(config.videoCrf),
     '-maxrate', '5000k', '-bufsize', '10000k',
     '-pix_fmt', 'yuv420p', '-fpsmax', '30',
