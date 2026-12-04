@@ -20,6 +20,7 @@ import * as instagramOficial from '../services/instagramPublisher.js';
 import * as facebookOficial from '../services/facebookPublisher.js';
 import { store as almacenDefecto } from '../storage/store.js';
 import { REGLAS_OLLAMA_CLIP, normalizarHashtagsClip } from '../services/anuncioMedia.js';
+import { obtenerFormatoActivoCanal, registrarResultadoFormato, curarTextoConFormato } from './formatos-marketing.js';
 
 export const REDES_SOPORTADAS = ['tiktok', 'instagram', 'facebook'];
 
@@ -698,10 +699,11 @@ const ig = o.instagramOficial || instagramOficial;
   };
   // Primera descripcion con texto (una cadena vacia no cuenta): antes un "" publicaba el clip sin descripcion.
   const descEfectiva = descripcionEfectiva(clip);
-  const curarMaterialPorCanal = (red) => {
+  const curarMaterialPorCanal = async (red) => {
   const tagsCanal = normalizarHashtagsClip(clip.etiquetas || []).slice(0, REGLAS_OLLAMA_CLIP.maxHashtags);
   const baseLimpia = String(descEfectiva || "").trim();
   const tituloClip = String(clip.titulo || clip.tituloPrincipal || clip.gancho || "").trim();
+  const infoFormato = await obtenerFormatoActivoCanal(red);
 
   if (red === "facebook") {
     const partesFb = [];
@@ -711,24 +713,24 @@ const ig = o.instagramOficial || instagramOficial;
     if (baseLimpia) {
       partesFb.push(baseLimpia);
     }
-    const textoFb = partesFb.join("\n\n").trim();
+    const textoFb = curarTextoConFormato("facebook", partesFb.join("\n\n").trim(), tagsCanal, infoFormato.formato);
     return {
       rutaVideo: clip.rutaVideo,
-      texto: armarTexto(textoFb, tagsCanal),
+      texto: textoFb,
     };
   }
 
   if (red === "instagram") {
-    const textoIg = baseLimpia || tituloClip;
+    const textoIg = curarTextoConFormato("instagram", baseLimpia || tituloClip, tagsCanal, infoFormato.formato);
     return {
       rutaVideo: clip.rutaVideo,
-      texto: armarTexto(textoIg, tagsCanal),
+      texto: textoIg,
     };
   }
 
   return {
     rutaVideo: clip.rutaVideo,
-    texto: armarTexto(baseLimpia || tituloClip, tagsCanal),
+    texto: curarTextoConFormato(red, baseLimpia || tituloClip, tagsCanal, infoFormato.formato),
   };
 };
 
