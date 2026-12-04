@@ -47,8 +47,8 @@ function rutaArchivoEstado(customPath) {
   return path.join(baseDir, 'formatos-marketing.json');
 }
 
-function formatosPorRed(red) {
-  return red === 'facebook' ? FORMATOS_FACEBOOK : FORMATOS_INSTAGRAM;
+function formatosPorRed(_red) {
+  return TODOS_LOS_FORMATOS;
 }
 
 function esDiaYHorarioFuerte(ahoraMs) {
