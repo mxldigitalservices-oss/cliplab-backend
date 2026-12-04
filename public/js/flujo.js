@@ -523,3 +523,62 @@ export function iniciar(ayudas) {
   iniciarVistas();
   iniciarEditor();
 }
+
+const LS_SERIE_FLUJO = 'cliplab.serie.flujo';
+
+e.modoContenido = e.modoContenido || 'alternado';
+e.ultimoTipoPublicado = e.ultimoTipoPublicado || null;
+e.intencionSerie = e.intencionSerie || 'auto';
+e.ultimoPunteroSerie = leerLocal(LS_SERIE_FLUJO, null);
+
+export function siguienteTipoEnAlternancia(modo = 'alternado', ultimoTipo = null) {
+  if (modo === 'serie' || modo === 'clip') return modo;
+  return ultimoTipo === 'serie' ? 'clip' : 'serie';
+}
+
+export function formatearEstadoPunteroSerie(puntero, infoCorte = null) {
+  if (!puntero) return 'Sin puntero activo para este enlace.';
+  if (puntero.completado || Number(puntero.cursorSeg) >= Number(puntero.finTotalSeg)) {
+    return `Completado (100%): el video entero (${puntero.finTotalSeg}s) ya termino en el corte ${puntero.corteActual}.`;
+  }
+  const finActual = infoCorte?.finSeg ?? puntero.cursorSeg;
+  const restante = Math.max(0, Number(puntero.finTotalSeg) - Number(finActual));
+  const tramo = infoCorte
+    ? `Corte #${infoCorte.numero} [${infoCorte.inicioSeg}s - ${infoCorte.finSeg}s]`
+    : `Cursor en ${puntero.cursorSeg}s`;
+  return `${puntero.titulo || 'Serie'} — ${tramo} de ${puntero.finTotalSeg}s (restan ${restante}s).`;
+}
+
+export function registrarPunteroSerieEnPanel(puntero, infoCorte = null) {
+  e.ultimoPunteroSerie = puntero || null;
+  guardarLocal(LS_SERIE_FLUJO, e.ultimoPunteroSerie);
+  const elEstado = $('estado-puntero-serie');
+  if (elEstado) {
+    elEstado.textContent = formatearEstadoPunteroSerie(puntero, infoCorte);
+  }
+}
+
+function iniciarControlesSerieFlujo() {
+  const btnAlternar = $('btn-alternar-serie-clip');
+  if (btnAlternar) {
+    btnAlternar.addEventListener('click', () => {
+      const activo = btnAlternar.getAttribute('aria-pressed') === 'true';
+      const siguiente = !activo;
+      btnAlternar.setAttribute('aria-pressed', String(siguiente));
+      btnAlternar.classList.toggle('activo', siguiente);
+      e.modoContenido = siguiente ? 'alternado' : 'serie';
+    });
+  }
+
+  const selIntencion = $('sel-intencion-serie');
+  if (selIntencion) {
+    selIntencion.value = e.intencionSerie;
+    selIntencion.addEventListener('change', () => {
+      e.intencionSerie = selIntencion.value || 'auto';
+    });
+  }
+
+  if (e.ultimoPunteroSerie && $('estado-puntero-serie')) {
+    $('estado-puntero-serie').textContent = formatearEstadoPunteroSerie(e.ultimoPunteroSerie);
+  }
+}
