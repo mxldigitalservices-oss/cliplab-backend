@@ -29,61 +29,113 @@
   }
 
   function extraerId(el) {
-    if (!el || !el.dataset) return '';
-    return (
-      el.dataset.id ||
-      el.dataset.clipId ||
-      el.dataset.loteId ||
-      el.dataset.proyectoId ||
-      el.dataset.incidenciaId ||
-      el.dataset.turnoId ||
+    if (!el) return '';
+    const d = el.dataset || {};
+    const directo = (
+      d.id ||
+      d.clipId ||
+      d.loteId ||
+      d.proyectoId ||
+      d.incidenciaId ||
+      d.turnoId ||
       el.getAttribute('data-id') ||
       el.getAttribute('data-clip-id') ||
       el.getAttribute('data-lote-id') ||
+      el.getAttribute('data-turno-id') ||
       ''
     ).trim();
+    if (directo) return directo;
+
+    const hijoConId = el.querySelector('[data-id], [data-clip-id], [data-lote-id], [data-turno-id]');
+    if (hijoConId) {
+      return (
+        hijoConId.dataset?.id ||
+        hijoConId.dataset?.clipId ||
+        hijoConId.dataset?.loteId ||
+        hijoConId.dataset?.turnoId ||
+        hijoConId.getAttribute('data-id') ||
+        ''
+      ).trim();
+    }
+
+    const txt = (el.textContent || '').trim();
+    const match = txt.match(/\b(clip|lote|inc|proy|prj|mkt|turno)[_-][A-Za-z0-9_-]+\b/i);
+    return match ? match[0] : txt.slice(0, 80);
   }
 
-  async function borrarRemoto(key, id, el) {
-    const idCod = encodeURIComponent(id);
-    const intentos = [];
+  function rutaPorKey(key) {
+    if (key === 'clips-listos' || key === 'vista-clips') return '/api/panel/clips';
+    if (key === 'lista-proyectos') return '/api/panel/proyectos';
+    if (key === 'vista-lotes') return '/api/panel/lotes';
+    if (key === 'lista-incidencias') return '/api/panel/incidencias';
+    if (key === 'vista-marketing') return '/api/panel/marketing';
+    return null;
+  }
 
-    if (id && (key === 'clips-listos' || key === 'vista-clips')) {
-      intentos.push({ url: `/api/programador/clips/${idCod}`, method: 'DELETE' });
-      intentos.push({ url: `/api/panel/clips/${idCod}`, method: 'DELETE' });
-    }
-    if (id && key === 'lista-proyectos') {
-      intentos.push({ url: `/api/panel/proyectos/${idCod}`, method: 'DELETE' });
-    }
-    if (id && key === 'vista-lotes') {
-      intentos.push({ url: `/api/panel/lotes/${idCod}`, method: 'DELETE' });
-    }
-    if (id && key === 'lista-incidencias') {
-      intentos.push({ url: `/api/panel/incidencias/${idCod}`, method: 'DELETE' });
-    }
-    if (id && key === 'vista-marketing') {
-      intentos.push({ url: `/api/panel/marketing/${idCod}`, method: 'DELETE' });
-    }
-    if (id && key === 'programacion-publicacion') {
-      intentos.push({ url: `/api/programador/${idCod}/cancelar`, method: 'POST', body: {} });
-      intentos.push({ url: `/api/programador/turnos/${idCod}`, method: 'DELETE' });
-    }
-
-    for (const op of intentos) {
-      try {
-        const res = await fetch(op.url, {
-          method: op.method,
+  async function borrarUnoRemoto(key, id, el) {
+    if (key === 'programacion-publicacion') {
+      if (id) {
+        await fetch(`/api/programador/${encodeURIComponent(id)}/cancelar`, {
+          method: 'POST',
           headers: cabeceras(),
-          body: op.body !== undefined ? JSON.stringify(op.body) : undefined
-        });
-        if (res.ok || res.status === 404) return true;
-      } catch {
-        // Si no existe ese endpoint aún, removemos de la vista y disparamos refresco
+          body: JSON.stringify({})
+        }).catch(() => {});
+      }
+      if (el && el.parentNode) el.remove();
+      return true;
+    }
+
+    const base = rutaPorKey(key);
+    if (base && id) {
+      const res = await fetch(`${base}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: cabeceras()
+      });
+      if (res.ok || res.status === 404) {
+        if (el && el.parentNode) el.remove();
+        return true;
       }
     }
 
     if (el && el.parentNode) el.remove();
-    document.dispatchEvent(new CustomEvent('cliplab:borrado', { detail: { key, id } }));
+    return true;
+  }
+
+  async function borrarLoteRemoto(key, items) {
+    const ids = items.map((x) => x.id).filter(Boolean);
+    const base = rutaPorKey(key);
+
+    if (key === 'programacion-publicacion') {
+      for (const it of items) {
+        if (it.id) {
+          await fetch(`/api/programador/${encodeURIComponent(it.id)}/cancelar`, {
+            method: 'POST',
+            headers: cabeceras(),
+            body: JSON.stringify({})
+          }).catch(() => {});
+        }
+        if (it.el && it.el.parentNode) it.el.remove();
+      }
+      return true;
+    }
+
+    if (base) {
+      const res = await fetch(`${base}/borrar-lote`, {
+        method: 'POST',
+        headers: cabeceras(),
+        body: JSON.stringify({ ids })
+      });
+      if (res.ok) {
+        for (const it of items) {
+          if (it.el && it.el.parentNode) it.el.remove();
+        }
+        return true;
+      }
+    }
+
+    for (const it of items) {
+      await borrarUnoRemoto(key, it.id, it.el);
+    }
     return true;
   }
 
@@ -99,7 +151,7 @@
     const bar = document.createElement('div');
     bar.className = 'cl-dual-bar';
     bar.dataset.dualKey = key;
-    bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.12);font-size:12px;';
+    bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.14);font-size:12px;';
 
     const chkAll = document.createElement('input');
     chkAll.type = 'checkbox';
@@ -139,12 +191,12 @@
       if (!ok) return;
 
       btnBatch.disabled = true;
-      for (const it of seleccionados) {
-        await borrarRemoto(key, it.id, it.el);
-      }
+      await borrarLoteRemoto(key, seleccionados);
       refrescarPanel();
-      decorarTodo();
-      syncBtn();
+      window.setTimeout(() => {
+        decorarTodo();
+        syncBtn();
+      }, 150);
     });
 
     bar._syncBtn = syncBtn;
@@ -187,9 +239,12 @@
         const ok = window.confirm(`¿Borrar este elemento de "${label}"?`);
         if (!ok) return;
         btnOne.disabled = true;
-        await borrarRemoto(key, id, el);
+        await borrarUnoRemoto(key, id, el);
         refrescarPanel();
-        decorarTodo();
+        window.setTimeout(() => {
+          decorarTodo();
+          if (typeof onSync === 'function') onSync();
+        }, 150);
       });
 
       box.appendChild(chk);
@@ -228,7 +283,7 @@
 
   const obs = new MutationObserver(() => {
     window.clearTimeout(obs._t);
-    obs._t = window.setTimeout(decorarTodo, 80);
+    obs._t = window.setTimeout(decorarTodo, 90);
   });
 
   document.addEventListener('DOMContentLoaded', () => {

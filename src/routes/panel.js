@@ -144,4 +144,102 @@ router.post('/encolar', subida, async (req, res, next) => {
   }
 });
 
+
+// === BORRADO DUAL PANEL ===
+function quitarDeArregloStore(nombreCampo, ids) {
+  const listaIds = Array.isArray(ids) ? ids.map(String) : [];
+  if (!listaIds.length) return 0;
+  const setIds = new Set(listaIds);
+  const snap = store.snapshot ? store.snapshot() : {};
+  const arr = Array.isArray(snap[nombreCampo]) ? snap[nombreCampo] : null;
+  if (!arr) return 0;
+  const antes = arr.length;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const item = arr[i];
+    const idItem = String(item?.id ?? item?.loteId ?? item?.proyectoId ?? item?.incidenciaId ?? "");
+    if (idItem && setIds.has(idItem)) {
+      arr.splice(i, 1);
+    }
+  }
+  const borrados = antes - arr.length;
+  if (borrados > 0 && typeof store.guardarYa === "function") {
+    store.guardarYa();
+  }
+  return borrados;
+}
+
+router.delete("/clips/:id", async (req, res, next) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const n = typeof store.eliminarClips === "function" ? await store.eliminarClips([id]) : 0;
+    if (typeof store.guardarYa === "function") await store.guardarYa();
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.post("/clips/borrar-lote", async (req, res, next) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const n = typeof store.eliminarClips === "function" ? await store.eliminarClips(ids) : 0;
+    if (typeof store.guardarYa === "function") await store.guardarYa();
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.delete("/incidencias/:id", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("incidencias", [req.params.id]);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.post("/incidencias/borrar-lote", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("incidencias", req.body?.ids || []);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.delete("/lotes/:id", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("lotes", [req.params.id]);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.post("/lotes/borrar-lote", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("lotes", req.body?.ids || []);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.delete("/proyectos/:id", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("proyectos", [req.params.id]);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.post("/proyectos/borrar-lote", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("proyectos", req.body?.ids || []);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.delete("/marketing/:id", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("marketing", [req.params.id]);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
+router.post("/marketing/borrar-lote", async (req, res, next) => {
+  try {
+    const n = quitarDeArregloStore("marketing", req.body?.ids || []);
+    res.json({ ok: true, borrados: n });
+  } catch (e) { next(e); }
+});
+
 export default router;
