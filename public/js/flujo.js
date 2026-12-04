@@ -405,6 +405,15 @@ function iniciarCrear() {
 
   
 const btnModoInvitado = document.getElementById('btn-modo-invitado');
+const btnPromoCliente = document.getElementById('btn-promo-cliente');
+if (btnPromoCliente) {
+  btnPromoCliente.addEventListener('click', () => {
+    const activo = btnPromoCliente.getAttribute('aria-pressed') === 'true';
+    const siguiente = !activo;
+    btnPromoCliente.setAttribute('aria-pressed', String(siguiente));
+    btnPromoCliente.classList.toggle('activo', siguiente);
+  });
+}
 if (btnModoInvitado) {
   btnModoInvitado.addEventListener('click', () => {
     const activo = btnModoInvitado.getAttribute('aria-pressed') === 'true';

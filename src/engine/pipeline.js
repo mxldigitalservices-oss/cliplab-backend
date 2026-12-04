@@ -284,6 +284,8 @@ async function procesarSegmento({ clipId, trabajo, video, segmento, indice, tota
     marca = Date.now();
     avanzar('Renderizando 9:16', 60);
     const resultado = await renderizarClip({
+      promoDirecta: Boolean(trabajo.promoDirecta),
+      sinMarcaClipLab: Boolean(trabajo.promoDirecta || trabajo.clienteDirecto),
       entrada: video.archivo,
       salida,
       inicio: cortes ? base : inicio,
@@ -412,7 +414,7 @@ export async function procesarClip(trabajo, signal) {
     let reiniciado = false;
     let palabrasFuente = null;
 
-    if (trabajo.auto && video.duracion) {
+    if (trabajo.auto && video.duracion && !trabajo.promoDirecta) {
       const historial = await leerHistorial(video.id);
       pasada = historial.pasadas;
       let plan = null;

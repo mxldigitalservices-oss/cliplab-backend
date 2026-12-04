@@ -375,7 +375,7 @@ const extensionDe = (nombre) => {
  * Salida: { ok, cuerpo, archivo? }. `cuerpo` lleva los campos de texto; `archivo` solo existe si se eligio uno,
  * y entonces la peticion va como multipart/form-data (el backend no admite URL y archivo a la vez).
  */
-export function prepararEncolar({ url, modo, cantidad, instruccion, estiloSubtitulos, archivo, modoInvitado = false } = {}) {
+export function prepararEncolar({ url, modo, cantidad, instruccion, estiloSubtitulos, archivo, modoInvitado = false, promoDirecta = false } = {}) {
   const enlace = String(url || '').trim();
   const hayArchivo = Boolean(archivo);
   if (hayArchivo && enlace) return { ok: false, error: 'Usa un enlace o un archivo, no ambos.' };
@@ -407,5 +407,6 @@ export function prepararEncolar({ url, modo, cantidad, instruccion, estiloSubtit
   if (texto) cuerpo.instruccion = texto.slice(0, INSTRUCCION_MAX);
 
   if (Boolean(modoInvitado)) cuerpo.modoInvitado = true;
+  if (Boolean(promoDirecta)) { cuerpo.promoDirecta = true; cuerpo.clienteDirecto = true; if (!cuerpo.cantidad) cuerpo.cantidad = 1; }
   return hayArchivo ? { ok: true, cuerpo, archivo } : { ok: true, cuerpo };
 }

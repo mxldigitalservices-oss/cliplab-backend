@@ -106,7 +106,8 @@ router.post('/encolar', subida, async (req, res, next) => {
     // Por defecto el sistema elige solo 4-5 momentos distintos del video (modo automatico). Si la peticion
     // indica un inicio o una duracion concretos (o el enlace trae ?t=), se respeta como corte manual unico.
     const inicioUrl = esArchivo ? 0 : segundosDesdeUrl(parsed);
-    const manual = inicioCuerpo !== null || duracionCuerpo !== null || inicioUrl > 0;
+    const promoDirecta = Boolean(cuerpo.promoDirecta || cuerpo.clienteDirecto);
+    const manual = inicioCuerpo !== null || duracionCuerpo !== null || inicioUrl > 0 || promoDirecta;
 
     // Modo del envio (tendencia | colaboracion) y a quien se etiqueta. Estas dos variables faltaban: sin ellas CADA enlace pegado o archivo
     // subido terminaba en ReferenceError (HTTP 500) antes de encolar.

@@ -61,7 +61,8 @@ async function existe(ruta) {
 }
 
 /** Devuelve la ruta del logo a estampar, o null si no hay logo (desactivado o archivo ausente). */
-async function resolverLogo(opcion) {
+async function resolverLogo(opcion, opts = {}) {
+  if (opts && (opts.sinMarcaClipLab || opts.promoDirecta || opts.tieneLogoPropio)) return null;
   if (opcion === false) return null;
   if (opcion === undefined && !config.logoEnabled) return null;
 
@@ -232,7 +233,7 @@ export async function renderizarClip(opciones) {
 
   const rutaAss = subtitulos ? path.resolve(subtitulos) : null;
   const fontsDir = (await existe(config.fontsDir)) ? path.resolve(config.fontsDir) : null;
-  const logo = await resolverLogo(opcionLogo);
+  const logo = await resolverLogo(opcionLogo, { sinMarcaClipLab: Boolean(opciones.sinMarcaClipLab || opciones.promoDirecta), promoDirecta: Boolean(opciones.promoDirecta), tieneLogoPropio: Boolean(ajustes && ajustes.logo) });
   const logoOmitido = opcionLogo === undefined && config.logoEnabled && !logo;
   // Encuadre manual (centrado o plano amplio): no se mide ni sigue el rostro; "amplio" fuerza el fondo desenfocado.
   const sinSeguimiento = Boolean(ajustes && ajustes.encuadre !== 'auto' && cortes && cortes.length > 0);
