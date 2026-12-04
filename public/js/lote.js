@@ -460,6 +460,56 @@ export function iniciarLote() {
 iniciarLote();
 
 
+
+function animarVistaPreviaBanner(efecto, transSeg, anchoPct, pos) {
+  const img = $('lote-logo-img');
+  const prev = $('lote-prev');
+  const durMs = Math.max(50, Math.round((Number(transSeg) || 0.45) * 1000));
+  const pct = Math.min(100, Math.max(15, Math.round((Number(anchoPct) || 0.92) * 100)));
+  if (img && !img.hidden) {
+    img.style.width = pct + '%';
+    if (pos === 'arriba') {
+      img.style.top = '8%';
+      img.style.bottom = 'auto';
+    } else if (pos === 'centro') {
+      img.style.top = '45%';
+      img.style.bottom = 'auto';
+    } else {
+      img.style.top = 'auto';
+      img.style.bottom = '8%';
+    }
+    if (efecto === 'ninguno') {
+      img.style.transition = 'none';
+      img.style.opacity = '1';
+      img.style.transform = 'translateX(0)';
+      return;
+    }
+    img.style.transition = `opacity ${durMs}ms ease, transform ${durMs}ms ease`;
+    if (efecto === 'fade') {
+      img.style.opacity = '0.15';
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          img.style.opacity = '1';
+          img.style.transform = 'translateX(0)';
+        });
+      });
+    } else {
+      img.style.transform = 'translateX(24px)';
+      img.style.opacity = '0.4';
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          img.style.transform = 'translateX(0)';
+          img.style.opacity = '1';
+        });
+      });
+    }
+  } else if (prev) {
+    prev.style.transition = `outline-color ${durMs}ms ease, opacity ${durMs}ms ease`;
+    prev.style.outline = '2px solid rgba(139, 92, 246, 0.85)';
+    setTimeout(() => { prev.style.outline = ''; }, durMs + 120);
+  }
+}
+
 function bindBannerControlesExtra() {
   const map = [
     ["lote-banner-momento", "momento", v => String(v || "final")],
@@ -472,10 +522,22 @@ function bindBannerControlesExtra() {
   for (const [id, key, conv] of map) {
     const el = $(id);
     if (!el) continue;
-    el.addEventListener("change", () => {
-      if (!s.ajustes || !s.ajustes.logo) return;
-      cambiar({ logo: { ...s.ajustes.logo, [key]: conv(el.value) } });
-    });
+    const alCambiar = () => {
+      const val = conv(el.value);
+      const actualLogo = (s.ajustes && s.ajustes.logo) ? s.ajustes.logo : {};
+      const siguienteLogo = { ...actualLogo, [key]: val };
+      if (s.ajustes && s.ajustes.logo) {
+        cambiar({ logo: siguienteLogo });
+      }
+      animarVistaPreviaBanner(
+        siguienteLogo.efecto || "deslizar",
+        siguienteLogo.transSeg || 0.45,
+        siguienteLogo.anchoPct || 0.92,
+        siguienteLogo.pos || "abajo"
+      );
+    };
+    el.addEventListener("change", alCambiar);
+    el.addEventListener("input", alCambiar);
   }
 }
 bindBannerControlesExtra();
