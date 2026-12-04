@@ -599,3 +599,71 @@ export function curarVideo({
   });
   return { clips, objetivo, frases: F.length, candidatos: candidatos.length };
 }
+
+export function aplicarModoInvitadoClips(clips = [], ctx = {}, opts = {}) {
+  const {
+    modoInvitado = false,
+    incluirPreguntaPresentador = true,
+    ventanaPreguntaSeg = 12,
+    margenInicioSeg = 0.6,
+    tipoTransicion = "corte-directo",
+  } = opts;
+
+  if (!modoInvitado || !Array.isArray(clips) || clips.length === 0) {
+    return clips;
+  }
+
+  const frases = Array.isArray(ctx?.frases) ? ctx.frases : [];
+  const palabras = Array.isArray(ctx?.palabras) ? ctx.palabras : [];
+
+  const inicioDeFrase = (f) => {
+    if (Number.isFinite(Number(f?.inicio))) return Number(f.inicio);
+    if (Number.isInteger(f?.i0) && palabras[f.i0] && Number.isFinite(Number(palabras[f.i0].inicio))) {
+      return Number(palabras[f.i0].inicio);
+    }
+    return null;
+  };
+
+  return clips.map((clip) => {
+    const inicioInvitado = Number(clip?.inicio);
+    if (!Number.isFinite(inicioInvitado)) return clip;
+
+    let preguntaDetectada = "";
+    let nuevoInicio = inicioInvitado;
+
+    if (incluirPreguntaPresentador && frases.length > 0) {
+      for (let i = frases.length - 1; i >= 0; i--) {
+        const f = frases[i];
+        const iniF = inicioDeFrase(f);
+        if (!Number.isFinite(iniF)) continue;
+        if (iniF >= inicioInvitado) continue;
+        if (inicioInvitado - iniF > ventanaPreguntaSeg) break;
+
+        const txt = String(f?.texto || "").trim();
+        if (!txt) continue;
+        if (/[?¿]/.test(txt) || /^(quien|que|qué|como|cómo|cuando|cuándo|donde|dónde|por que|por qué|cual|cuál)/i.test(txt)) {
+          preguntaDetectada = txt;
+          nuevoInicio = Math.max(0, Number((iniF - margenInicioSeg).toFixed(2)));
+          break;
+        }
+      }
+    }
+
+    const duracionAjustada = Number.isFinite(Number(clip?.fin))
+      ? Number((Number(clip.fin) - nuevoInicio).toFixed(2))
+      : clip?.duracion;
+
+    return {
+      ...clip,
+      inicio: nuevoInicio,
+      duracion: Number.isFinite(duracionAjustada) && duracionAjustada > 0 ? duracionAjustada : clip?.duracion,
+      ficha: {
+        ...(clip?.ficha || {}),
+        modoInvitado: true,
+        preguntaPresentador: preguntaDetectada || null,
+        corteInvitadoSeg: Number(inicioInvitado.toFixed(2)),
+        transicionInvitado: tipoTransicion,
+      },
+    };
+  });
+}
