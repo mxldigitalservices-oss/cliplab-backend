@@ -1,3 +1,4 @@
+import { existsSync as _existsSyncSync } from 'node:fs';
 // ---------------------------------------------------------------------------
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -45,7 +46,7 @@ export const SERIE = Object.freeze({
   PAUSA_MIN: 0.25,       // hueco entre palabras que se acepta como corte de respaldo
 });
 
-const RUTA_PROGRESO_SERIE = fs.existsSync('/data')
+const RUTA_PROGRESO_SERIE = _existsSyncSync('/data')
   ? '/data/series-progreso.json'
   : '/tmp/cliplab-series-progreso.json';
 
@@ -55,7 +56,7 @@ function claveFuenteSerie(fuente) {
 
 function cargarProgresoSerieLote5() {
   try {
-    if (!fs.existsSync(RUTA_PROGRESO_SERIE)) return {};
+    if (!_existsSyncSync(RUTA_PROGRESO_SERIE)) return {};
     return JSON.parse(fs.readFileSync(RUTA_PROGRESO_SERIE, 'utf8') || '{}');
   } catch {
     return {};
@@ -211,7 +212,7 @@ export function metadatosSerie({ titulo, episodios, serieId, hashtags = ['#histo
 export async function procesarSerie({ texto, rate = '+0%', pitch = '+0Hz', salidaMp3 }) {
   const limpio = String(texto || '').replace(/\s+/g, ' ').trim();
   if (!limpio) return null;
-  const binEdge = process.env.EDGE_TTS_BIN || (fs.existsSync('/home/josecolorvision/.local/bin/edge-tts') ? '/home/josecolorvision/.local/bin/edge-tts' : 'edge-tts');
+  const binEdge = process.env.EDGE_TTS_BIN || (_existsSyncSync('/home/josecolorvision/.local/bin/edge-tts') ? '/home/josecolorvision/.local/bin/edge-tts' : 'edge-tts');
   const voz = process.env.SERIE_TTS_VOICE || 'es-DO-EmilioNeural';
   await execFileAsync(binEdge, [
     '--voice', voz,
@@ -220,7 +221,7 @@ export async function procesarSerie({ texto, rate = '+0%', pitch = '+0Hz', salid
     '--text', limpio,
     '--write-media', salidaMp3,
   ], { timeout: 45000 });
-  return fs.existsSync(salidaMp3) ? salidaMp3 : null;
+  return _existsSyncSync(salidaMp3) ? salidaMp3 : null;
 }
 
 async function procesarSerie_duplicada({
