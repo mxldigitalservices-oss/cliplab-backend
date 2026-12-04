@@ -403,7 +403,18 @@ function iniciarCrear() {
   };
   $('input-archivo').addEventListener('change', sincronizarOrigen);
 
-  $('form-encolar').addEventListener('submit', async (ev) => {
+  
+const btnModoInvitado = document.getElementById('btn-modo-invitado');
+if (btnModoInvitado) {
+  btnModoInvitado.addEventListener('click', () => {
+    const activo = btnModoInvitado.getAttribute('aria-pressed') === 'true';
+    const siguiente = !activo;
+    btnModoInvitado.setAttribute('aria-pressed', String(siguiente));
+    btnModoInvitado.classList.toggle('activo', siguiente);
+  });
+}
+
+$('form-encolar').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const archivo = $('input-archivo').files[0] || null;
     const entrada = prepararEncolar({
