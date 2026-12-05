@@ -77,7 +77,7 @@ const redondear = (x) => Math.round(x * 1000) / 1000;
  */
 export function planificarSerie({
   palabras, duracionVideo, duracion = SERIE.DURACION,
-  maxRelleno = num('SERIE_MAX_RELLENO_SEG', 6), minUltimo = num('SERIE_MIN_ULTIMO_SEG', 20), maxPartes = num('SERIE_MAX_PARTES', 5),
+  maxRelleno = num('SERIE_MAX_RELLENO_SEG', 6), minUltimo = num('SERIE_MIN_ULTIMO_SEG', 20), maxPartes = num('SERIE_MAX_PARTES', 500),
 } = {}) {
   const total = Number(duracionVideo);
   if (!Number.isFinite(total) || total <= 0) throw new AppError('Se necesita la duracion del video para dividirlo en una serie.', { status: 422, codigo: 'SIN_DURACION' });
