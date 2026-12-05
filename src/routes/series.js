@@ -75,6 +75,18 @@ export function crearRouterSeries({ cola = colaSeries, almacen = store, encolarT
     res.status(200).json({ ok: true, item });
   }));
 
+  router.post('/:serieId/priorizar', envolver(async (req, res) => {
+    const serieId = String(req.params.serieId || '').trim();
+    const resultado = await cola.priorizarSerie(serieId);
+    if (!resultado || !resultado.ok) {
+      throw new AppError(
+        resultado && resultado.motivo === 'serieId_requerido' ? 'serieId requerido' : 'Serie no encontrada en cola',
+        { status: resultado && resultado.motivo === 'serieId_requerido' ? 400 : 404, codigo: 'NO_ENCONTRADA' }
+      );
+    }
+    res.status(200).json(resultado);
+  }));
+
   return router;
 }
 
