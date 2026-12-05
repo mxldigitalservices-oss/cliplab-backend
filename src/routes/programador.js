@@ -487,4 +487,39 @@ router.post(
 );
 
 export { ErrorRed };
+router.post(
+  "/api/programador/constancia-externa",
+  ah(async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const clipId = String(body.clipId || body.codigo || body.id || "").trim();
+    if (!clipId) {
+      return res.status(400).json({ ok: false, error: "clipId o codigo es requerido" });
+    }
+    const red = String(body.red || body.plataforma || "facebook").trim().toLowerCase();
+    const titulo = String(body.titulo || body.texto || clipId).trim();
+    const origen = String(body.origen || "local-desktop").trim();
+    const publicadoEn = body.publicadoEn || new Date().toISOString();
+
+    if (typeof programador.registrarEnvioDirecto !== "function") {
+      return res.status(501).json({ ok: false, error: "registrarEnvioDirecto no disponible" });
+    }
+
+    const job = await programador.registrarEnvioDirecto({
+      clipId,
+      codigo: clipId,
+      red,
+      titulo,
+      origen,
+      publicadoEn,
+      resultado: body.resultado || { ok: true, origen }
+    });
+
+    if (typeof invalidarCache === "function") {
+      await Promise.resolve(invalidarCache(clipId)).catch(() => {});
+    }
+
+    res.status(200).json({ ok: true, clipId, red, job });
+  })
+);
+
 export default router;
