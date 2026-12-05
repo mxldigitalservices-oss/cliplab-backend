@@ -495,10 +495,22 @@ router.post(
     if (!clipId) {
       return res.status(400).json({ ok: false, error: "clipId o codigo es requerido" });
     }
-    const red = String(body.red || body.plataforma || "facebook").trim().toLowerCase();
-    const titulo = String(body.titulo || body.texto || clipId).trim();
+
+    const rawPlats = Array.isArray(body.plataformas)
+      ? body.plataformas
+      : [body.red || body.plataforma || "facebook"];
+    const plataformas = rawPlats.map((p) => String(p || "").trim().toLowerCase()).filter(Boolean);
     const origen = String(body.origen || "local-desktop").trim();
-    const publicadoEn = body.publicadoEn || new Date().toISOString();
+    const descripcion = String(body.descripcion || body.titulo || body.texto || clipId).trim();
+    const fin = body.publicadoEn || body.fin || new Date().toISOString();
+
+    const resultados = {};
+    for (const p of plataformas) {
+      const prev = body.resultados && typeof body.resultados === "object" ? body.resultados[p] : null;
+      resultados[p] = prev && typeof prev === "object"
+        ? { ok: prev.ok !== false, ...prev }
+        : { ok: true, origen, timestamp: fin };
+    }
 
     if (typeof programador.registrarEnvioDirecto !== "function") {
       return res.status(501).json({ ok: false, error: "registrarEnvioDirecto no disponible" });
@@ -506,19 +518,23 @@ router.post(
 
     const job = await programador.registrarEnvioDirecto({
       clipId,
-      codigo: clipId,
-      red,
-      titulo,
-      origen,
-      publicadoEn,
-      resultado: body.resultado || { ok: true, origen }
+      publication_code: body.publication_code || clipId,
+      plataformas,
+      resultados,
+      descripcion,
+      etiquetas: Array.isArray(body.etiquetas) ? body.etiquetas : [origen],
+      fin
     });
+
+    if (!job) {
+      return res.status(400).json({ ok: false, error: "Plataforma no valida o vacia para registrarEnvioDirecto" });
+    }
 
     if (typeof invalidarCache === "function") {
       await Promise.resolve(invalidarCache(clipId)).catch(() => {});
     }
 
-    res.status(200).json({ ok: true, clipId, red, job });
+    res.status(200).json({ ok: true, clipId, plataformas, job });
   })
 );
 
