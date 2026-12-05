@@ -162,6 +162,20 @@ export function crearColaSeries(o = {}) {
   }
 
   /** Encola una serie ya renderizada. `inicio` (ISO) = primera publicacion (por defecto, ahora). */
+  async function priorizarSerie(serieId) {
+    if (!serieId) return { ok: false, motivo: 'serieId_requerido' };
+    const idx = cola.findIndex((item) => item && (item.serieId === serieId || item.id === serieId));
+    if (idx === -1) return { ok: false, motivo: 'no_encontrado' };
+    if (idx > 0) {
+      const [item] = cola.splice(idx, 1);
+      item.prioridadPuntual = true;
+      item.priorizadoEn = new Date().toISOString();
+      cola.unshift(item);
+      await guardar();
+    }
+    return { ok: true, serieId, posicion: 0 };
+  }
+
   function encolarSerie({ serieId, titulo = '', episodios, inicio, intervaloMin }) {
     if (!Array.isArray(episodios) || episodios.length === 0) throw new Error('La serie no tiene episodios');
     const ms = ahora();
@@ -245,7 +259,8 @@ export function crearColaSeries(o = {}) {
   }
   function detener() { clearInterval(temporizador); temporizador = null; }
 
-  return { encolarSerie, tick, listar, estado, cancelarSerie, reintentar, rutasPendientes, clipIdsPendientes, podarTerminados, iniciar, detener, cargar };
+  return { priorizarSerie,
+    encolarSerie, tick, listar, estado, cancelarSerie, reintentar, rutasPendientes, clipIdsPendientes, podarTerminados, iniciar, detener, cargar };
 }
 
 export const colaSeries = crearColaSeries();

@@ -44,6 +44,15 @@ export function crearRouterEnVivo({ gestor = gestorEnVivo, almacen = store } = {
     res.status(200).json({ ok: true, sesion: await gestor.detener() });
   }));
 
+  router.post('/pico-rapido', manejar(async (req, res) => {
+    const rawSeg = Number(req.body && req.body.segundos);
+    const segundosAtras = Number.isFinite(rawSeg)
+      ? Math.min(300, Math.max(240, Math.round(rawSeg)))
+      : 240;
+    const momento = await gestor.marcar({ segundosAtras, origen: 'pico_rapido' });
+    res.status(201).json({ ok: true, segundosAtras, momento });
+  }));
+
   router.post('/marcar', manejar(async (req, res) => {
     const momento = await gestor.marcar({ segundosAtras: req.body && req.body.segundos, origen: 'manual' });
     res.status(201).json({ ok: true, momento });

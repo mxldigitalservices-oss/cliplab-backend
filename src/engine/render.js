@@ -146,10 +146,17 @@ function construirFiltro({ modo, subtitulos, fontsDir, logo, cortes, imagen = ''
 
   if (logo) {
     n++;
-    let marca = '[1:v]scale=' + config.logoWidth + ':-2,format=rgba';
-    if (config.logoOpacity < 1) marca += ',colorchannelmixer=aa=' + config.logoOpacity;
+    // BLINDAJE_MARCA_AGUA: evitar opacidad demasiado baja o bordes extremos fáciles de recortar
+  const safeOpacity = typeof config.logoOpacity === 'number' && Number.isFinite(config.logoOpacity)
+    ? Math.max(0.75, Math.min(1, config.logoOpacity))
+    : 0.85;
+  const safeMargin = typeof config.logoMargin === 'number' && Number.isFinite(config.logoMargin)
+    ? Math.max(18, config.logoMargin)
+    : 24;
+  let marca = '[1:v]scale=' + config.logoWidth + ':-2,format=rgba';
+    if (safeOpacity < 1) marca += ',colorchannelmixer=aa=' + safeOpacity;
     partes.push(marca + '[logo]');
-    partes.push(entrada() + '[logo]overlay=' + posicionLogo(config.logoPosition, config.logoMargin) + ':format=auto' + salida());
+    partes.push(entrada() + '[logo]overlay=' + posicionLogo(config.logoPosition, safeMargin) + ':format=auto' + salida());
   }
 
   if (logoPropio) {
