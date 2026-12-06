@@ -458,7 +458,8 @@ async function resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, re
   const ahoraMs = o.ahoraMs || Date.now;
   const dormir = o.dormir || dormirReal;
   const planB = async (motivo) => {
-    const r = await publicarFacebookOficial(clip, { fb, urlPublica: ig.urlPublicaDeClip, reloj, almacen, via: 'respaldo', motivo });
+    const r = await publicarFacebookOficial(clip, {
+          rutaVideo: typeof rutaVideo !== 'undefined' && rutaVideo ? rutaVideo : clip?.rutaVideo, fb, urlPublica: ig.urlPublicaDeClip, reloj, almacen, via: 'respaldo', motivo });
     return r.ok ? { ...r, via: 'respaldo', motivoRespaldo: motivo, detalle: 'PLAN B: ' + motivo + '. ' + r.detalle } : { ...r, via: 'respaldo', motivoRespaldo: motivo };
   };
   const cubierto = (extra) => ({ ok: true, error: null, codigo: 'CROSSPOST', transitorio: false, simulado: false, timestamp: reloj(), ...extra });
@@ -498,10 +499,10 @@ async function resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, re
 }
 
 /** Publica UN clip en la Pagina de Facebook por la Graph API oficial. Nunca lanza. */
-async function publicarFacebookOficial(clip, { fb, urlPublica, reloj, almacen, via = 'directo', motivo = null }) {
+async function publicarFacebookOficial(clip, { rutaVideo, fb, urlPublica, reloj, almacen, via = 'directo', motivo = null }) {
   try {
     const caption = armarTexto(descripcionEfectiva(clip), clip.etiquetas);
-    const r = await fb.publishFacebookReel({ videoUrl: urlPublica(clip.rutaVideo), caption, titulo: clip.titulo || clip.title || '' });
+    const r = await fb.publishFacebookReel({ videoUrl: urlPublica(clip.rutaVideo), rutaVideo: rutaVideo || clip?.rutaVideo, caption, titulo: clip.titulo || clip.title || '' });
     anotarEnClip(almacen, clip, { facebook: { videoId: r.videoId, permalink: r.permalink, via, ...(motivo ? { motivo } : {}), publicadoEn: new Date().toISOString() } });
     return {
       ok: true, error: null, codigo: 'OK', transitorio: false, simulado: false, timestamp: reloj(),
@@ -618,7 +619,7 @@ const ig = o.instagramOficial || instagramOficial;
         if (!resueltas.has('facebook')) {
       const decision = decidirFacebook({ ig, fb, plataformas, igOficial, clip, almacen });
       if (decision === 'respaldo' || decision === 'respaldo_previo') {
-        resultados.facebook = await resolverFacebookConRespaldo({ decision, clip, ig, fb, almacen, reloj, resultadoIg: resultados.instagram, o });
+        resultados.facebook = await resolverFacebookConRespaldo({ decision, clip: { ...clip, rutaVideo: clip?.rutaVideo }, ig, fb, almacen, reloj, resultadoIg: resultados.instagram, o });
         resueltas.add('facebook');
       } else if (decision === 'crosspost') {
         const r = resultados.instagram;
@@ -630,7 +631,7 @@ const ig = o.instagramOficial || instagramOficial;
         resultados.facebook = { ok: true, error: null, codigo: 'CROSSPOST', detalle: 'El clip ya se publico en Instagram y Meta lo reenvio a Facebook (no se vuelve a publicar)', timestamp: reloj(), transitorio: false, simulado: false, verificado: false };
         resueltas.add('facebook');
       } else if (decision === 'directo') {
-        resultados.facebook = await publicarFacebookOficial(clip, { fb, urlPublica: ig.urlPublicaDeClip, reloj, almacen });
+        resultados.facebook = await publicarFacebookOficial(clip, { fb, rutaVideo: clip?.rutaVideo, urlPublica: ig.urlPublicaDeClip, reloj, almacen });
         resueltas.add('facebook');
       } else if (decision === 'esperar_instagram') {
         resultados.facebook = fallo(new ErrorPublicador('ESPERANDO_INSTAGRAM', 'Facebook se alimenta del reenvio de Instagram y este clip aun no se publico en Instagram. Programa tambien Instagram o define FB_PAGE_ACCESS_TOKEN y FB_PAGE_ID para publicar directo en la Pagina.', true), reloj);

@@ -387,10 +387,10 @@ export async function procesarClip(trabajo, signal) {
     // Con archivo local ya validado (upload.js) no hay descarga: se usa tal cual.
     const video = trabajo.archivo
       ? {
-        id: path.basename(trabajo.archivo.ruta, path.extname(trabajo.archivo.ruta)),
-        duracion: trabajo.archivo.duracion,
-        archivo: trabajo.archivo.ruta,
-        titulo: trabajo.archivo.nombreOriginal || 'Archivo local',
+        id: path.basename(typeof trabajo.archivo === 'string' ? trabajo.archivo : (typeof trabajo.archivo === 'string' ? trabajo.archivo : trabajo.archivo?.ruta), path.extname(typeof trabajo.archivo === 'string' ? trabajo.archivo : (typeof trabajo.archivo === 'string' ? trabajo.archivo : trabajo.archivo?.ruta))),
+        duracion: typeof trabajo.archivo === 'object' ? (typeof trabajo.archivo === 'object' ? trabajo.archivo?.duracion : null) : null,
+        archivo: typeof trabajo.archivo === 'string' ? trabajo.archivo : (typeof trabajo.archivo === 'string' ? trabajo.archivo : trabajo.archivo?.ruta),
+        titulo: (typeof trabajo.archivo === 'object' && (typeof trabajo.archivo === 'object' ? trabajo.archivo?.nombreOriginal : null)) || path.basename(typeof trabajo.archivo === 'string' ? trabajo.archivo : (typeof trabajo.archivo === 'string' ? trabajo.archivo : trabajo.archivo?.ruta)),
       }
       : await descargarVideo(trabajo.url, dirTrabajo, {
         signal,
@@ -607,6 +607,6 @@ export async function procesarClip(trabajo, signal) {
     }
   } finally {
     await fs.rm(dirTrabajo, { recursive: true, force: true });
-    if (trabajo.archivo) await borrarUpload(trabajo.archivo.ruta);   // el archivo subido ya no hace falta
+    if (trabajo.archivo) await borrarUpload((typeof trabajo.archivo === 'string' ? trabajo.archivo : trabajo.archivo?.ruta));   // el archivo subido ya no hace falta
   }
 }

@@ -2,7 +2,32 @@ import { normalizarRedes, REDES, etiquetaRed, ErrorRed } from "../utils/platafor
 import { analizarBloque, analizarBloqueLocal } from "./cerebro-marketing.js";
 import { autodiagnostico } from "./autodiagnostico.js";
 
+
+function esRuidoArchivo(texto = '') {
+  const s = String(texto || '').trim();
+  if (!s) return true;
+  if (/\.(mp4|mov|mkv|avi|webm|m4v|mp3|wav)(\s|$)/i.test(s)) return true;
+  if (/^cap[-_][a-zA-Z0-9_-]{5,}/i.test(s)) return true;
+  if (/^[a-zA-Z0-9_-]{14,}$/.test(s) && !/\s/.test(s)) return true;
+  return false;
+}
+
+function sanitizarTextoHumano(texto = '') {
+  let t = String(texto || '');
+  t = t.replace(/https?:\/\/\S+/gi, ' ');
+  t = t.replace(/\bcap[-_][a-zA-Z0-9_-]+(?:\.(mp4|mov|mkv|avi|webm|m4v))?\b/gi, ' ');
+  t = t.replace(/\b[a-zA-Z0-9_-]{8,}-\d{10,}-[a-zA-Z0-9_-]+(?:\.(mp4|mov|mkv|avi|webm|m4v))?\b/gi, ' ');
+  t = t.replace(/\b\S+\.(mp4|mov|mkv|avi|webm|m4v)\b/gi, ' ');
+  t = t.replace(/#\S+/g, ' ');
+  t = t.replace(/\s+/g, ' ').trim();
+  if (esRuidoArchivo(t)) return '';
+  return t;
+}
+
 function limpiarTexto(valor = "") {
+  const baseLimpia = sanitizarTextoHumano(arguments[0] ?? '');
+  if (!baseLimpia) return '';
+
   const base = String(valor ?? "")
     .replace(/\s+/g, " ")
     .trim();
@@ -117,7 +142,33 @@ function construirEvaluacionRed(enfoque, red) {
         };
   }
   if (enfoque === "deportes" || enfoque === "tendencia") {
-    return {
+    
+function deduplicarBloquesCopy(bloques = []) {
+  const vistos = new Set();
+  const limpios = [];
+  for (const b of bloques) {
+    const t = String(b || '').trim();
+    if (!t) continue;
+    const clave = t.toLowerCase().replace(/[^a-z0-9áéíóúñ]+/gi, ' ').trim();
+    if (!clave || vistos.has(clave)) continue;
+    // Evitar repetir la misma frase dentro de otro bloque ya incluido
+    let incluido = false;
+    for (const previo of vistos) {
+      if (previo.length > 20 && clave.length > 20 && (previo.includes(clave) || clave.includes(previo))) {
+        incluido = true;
+        break;
+      }
+    }
+    if (incluido) continue;
+    vistos.add(clave);
+    limpios.push(t);
+  }
+  return limpios;
+}
+
+  const bloquesFinales = deduplicarBloquesCopy([contextoDetallado, puntosExtra, cta, hashtags.join(" ")]);
+  const descripcionSinDuplicados = bloquesFinales.join("\n\n");
+  return {
       idoneidad: "alta",
       alerta: null,
       recomendacion: "Buen pulso de ritmo y alcance para Instagram y Facebook.",
@@ -229,7 +280,7 @@ export function adaptarCopyPorRed({ clip = {}, red, hashtagsExtra = [] } = {}) {
       red: "tiktok",
       etiqueta: etiquetaRed("tiktok"),
       titulo,
-      descripcion,
+      descripcion: descripcionSinDuplicados,
       cta,
       hashtags,
       contexto: ctx,

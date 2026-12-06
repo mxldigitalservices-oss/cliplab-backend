@@ -4,6 +4,7 @@ import * as youtube from '../engine/youtube-buscador.js';
 import * as cfgModulo from '../config/index.js';
 import { requireMasterKey } from '../middleware/auth.js';
 import { montarCaptura } from '../engine/captura-arranque.js';
+import { agregarTrabajo } from '../engine/cola.js';
 
 const config = cfgModulo.config ?? cfgModulo.default ?? cfgModulo;
 const clipsCapturados = new Map();
@@ -25,6 +26,41 @@ try {
     almacen: almacenConCaptura,
     youtube,
     config,
+      alCapturar: async (r) => {
+        const { default: fsMod } = await import('node:fs');
+        const { default: pathMod } = await import('node:path');
+        const clipsDir = config.clipsDir || pathMod.join(process.env.DATA_DIR || '/home/mxl/cliplab-data', 'clips');
+        if (!fsMod.existsSync(clipsDir)) return;
+        const cantidad = Math.max(1, Number(r?.creados) || 1);
+        const recientes = fsMod.readdirSync(clipsDir)
+          .filter((f) => f.endsWith('.mp4'))
+          .map((f) => {
+            const full = pathMod.join(clipsDir, f);
+            return { full, mtimeMs: fsMod.statSync(full).mtimeMs };
+          })
+          .sort((a, b) => b.mtimeMs - a.mtimeMs)
+          .slice(0, cantidad)
+          .reverse();
+        for (const item of recientes) {
+          const clip = almacenConCaptura.encolar(item.full, {
+            origen: 'archivo',
+            instruccion: r?.tema ? `Tema: ${r.tema}` : null,
+            estiloSubtitulos: 'auto',
+          });
+          agregarTrabajo({
+            id: clip.id,
+            url: null,
+            archivo: item.full,
+            auto: true,
+            inicio: 0,
+            duracion: 30,
+            modo: 'recorte',
+            instruccion: r?.tema ? `Tema: ${r.tema}` : null,
+            estiloSubtitulos: 'auto',
+            ajustes: null,
+          });
+        }
+      },
     requireMasterKey,
     opsAlmacen: {
       agregar: (clip) => {

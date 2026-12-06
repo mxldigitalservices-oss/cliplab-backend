@@ -192,7 +192,16 @@ async function procesarFuente(fuente, tema, origen) {
       for (const it of items) {
         if (salida.length >= max) break;
         if (!it || !it.id || (await repo.fuenteVista(String(it.id)))) continue;
-        const tituloCorto = String(it.titulo || it.id).slice(0, 70);
+        const tituloRaw = String(it.titulo || "");
+    if (tema === "noticias") {
+      const esRuido = /(alofoke|farandula|farándula|chisme|entretenimiento|reality|season|episode|chapter|capitulo|capítulo|comedia|humor|béisbol|beisbol|espn|concierto|música|musica)/i.test(tituloRaw);
+      const esNoticia = /(noticia|noticias|prensa|diario|informe|reporte|denuncia|denuncias|corrupción|corrupcion|justicia|tribunal|fiscalía|fiscalia|gobierno|presidente|congreso|senado|política|politica|economía|economia|salud|seguridad|apagones|apagón|apagon|luz|electricidad|transporte|tránsito|transito|rd|república dominicana|republica dominicana|santo domingo|última hora|ultima hora|participación ciudadana|participacion ciudadana)/i.test(tituloRaw);
+      if (esRuido || !esNoticia) {
+        log("captura.filtrar.omitido", { tema, fuenteId: it.id, titulo: tituloRaw.slice(0, 80) });
+        continue;
+      }
+    }
+    const tituloCorto = String(it.titulo || it.id).slice(0, 70);
         marcarActividad('recortando', `Tomando y recortando (${etiquetaCanal}): ${tituloCorto}`, {
           tema,
           consulta: q,

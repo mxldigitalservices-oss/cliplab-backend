@@ -1,3 +1,4 @@
+import marketing20Router from './routes/marketing20.js';
 import { iniciarDisparadorMedianoche } from "./engine/lote-nocturno.js";
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -48,6 +49,7 @@ async function main() {
   let detenerPurgaClips = () => {};
   let detenerBarridoCola = () => {};
   const app = createApp();
+  app.use('/api/marketing20', marketing20Router);
 
   const server = app.listen(config.port, config.host, () => {
     logger.info('ClipLab Pro escuchando', {

@@ -18,6 +18,9 @@
 //    FB_REENVIO_ESPERA_SEG (180) / FB_REENVIO_SONDEO_SEG (20)   cuanto espera el reenvio y cada cuanto lo busca
 //    FB_PUBLISH_TIMEOUT_MIN (10) tiempo maximo esperando a que Facebook procese el video
 //    PUBLIC_BASE_URL        Meta descarga el video desde una URL publica (/clips/<archivo>.mp4)
+//    FB_SUBIR_ARCHIVO=on    (opcional, por defecto off) en modo "reels" sube el .mp4 local EN BINARIO a rupload.facebook.com en vez de pedirle
+//                           a Facebook que lo descargue por URL. Para servidores locales detras de un tunel (trycloudflare.com), donde el
+//                           descargador de Facebook recibe "403 Restricted by robots.txt". Sin rutaVideo o con off, todo sigue igual.
 //
 //  Modo "reels" (3 pasos, /{FB_PAGE_ID}/video_reels):
 //    1) POST upload_phase=start                       -> video_id + upload_url
@@ -31,6 +34,9 @@
 //  Todo es inyectable (fetch, env, sleep) para probarlo sin red.
 // ---------------------------------------------------------------------------
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { config as configApp } from '../config/index.js';
 import { logger } from '../utils/logger.js';
 import { AppError, ocultarSecretos } from '../utils/errores.js';
 import { VERSION_MINIMA, clasificarErrorGraph, prepararCaption, esObjetoInexistente } from './instagramPublisher.js';
@@ -153,6 +159,43 @@ export function crearClienteFacebook(deps = {}) {
     }
   }
 
+  /** Paso 2 alternativo del Reel: sube el mp4 LOCAL en binario (offset/file_size) a rupload.facebook.com. No depende de ninguna URL publica. */
+  async function subirDesdeArchivo(uploadUrl, rutaVideo, c) {
+    if (!/^https:\/\/[^\s]+$/i.test(String(uploadUrl || ''))) throw new ErrorFacebook('Facebook no devolvio una upload_url valida.', { status: 502, codigo: 'SIN_UPLOAD_URL', transitorio: true });
+    const base = path.resolve(deps.clipsDir || configApp.clipsDir);
+    const absoluta = path.resolve(String(rutaVideo || ''));
+    const dentro = path.relative(base, absoluta);
+    if (!dentro || dentro.startsWith('..') || path.isAbsolute(dentro)) throw new ErrorFacebook('El video no esta en la carpeta de clips.', { status: 400, codigo: 'VIDEO_FUERA_DE_CLIPS' });
+    let datos;
+    try { datos = await fs.readFile(absoluta); } catch (error) {
+      throw new ErrorFacebook('No se pudo leer el video local (' + (error && error.code ? error.code : 'error') + ').', { status: 500, codigo: 'ARCHIVO_ILEGIBLE' });
+    }
+    if (!datos.length) throw new ErrorFacebook('El video local esta vacio.', { status: 400, codigo: 'ARCHIVO_VACIO' });
+    let respuesta;
+    try {
+      respuesta = await llamar(uploadUrl, {
+        method: 'POST',
+        headers: { Authorization: 'OAuth ' + c.token, offset: '0', file_size: String(datos.length), 'content-type': 'application/octet-stream' },
+        body: datos,
+        signal: AbortSignal.timeout(Math.max(c.timeoutHttpMs * 5, 300000)),
+      });
+    } catch (error) {
+      const msg = ocultarSecretos(error && error.message, secretos(c));
+      throw new ErrorFacebook('No se pudo subir el video a Facebook: ' + msg, { status: 502, codigo: 'RED', transitorio: true, detalle: msg });
+    }
+    let json = null;
+    try { json = await respuesta.json(); } catch { json = null; }
+    if (!respuesta.ok || (json && (json.error || json.success === false))) {
+      const e = (json && json.error) || {};
+      const clase = clasificarErrorGraph(respuesta.status, e);
+      const msg = ocultarSecretos(e.message || (json && json.debug_info && json.debug_info.message) || ('HTTP ' + respuesta.status), secretos(c));
+      throw new ErrorFacebook('Facebook no pudo recibir el archivo: ' + msg, { ...clase, detalle: msg });
+    }
+  }
+
+  /** FB_SUBIR_ARCHIVO=on: en modo reels se sube el archivo local en binario (ver cabecera). */
+  const subirArchivoActivo = () => /^(1|true|si|sí|on|yes|archivo|siempre)$/i.test(String(env.FB_SUBIR_ARCHIVO ?? '').trim());
+
   const facebookConfigurado = () => { const c = cfg(); return c.faltan.length === 0 && c.versionValida; };
 
   /** Valida el token de Pagina SIN publicar: GET /{FB_PAGE_ID}?fields=id,name,link. Nunca lanza. */
@@ -240,10 +283,11 @@ export function crearClienteFacebook(deps = {}) {
    * Publica un Reel/video en la Pagina.
    * @returns {Promise<{ok:true, videoId:string|null, permalink:string|null, modo:string, confirmado:boolean, estado:string, segundos:number}>}
    */
-  async function publishFacebookReel({ videoUrl, caption = '', titulo = '', onProgreso } = {}) {
+  async function publishFacebookReel({ videoUrl, rutaVideo, caption = '', titulo = '', onProgreso } = {}) {
     const c = cfg();
     exigirConfig(c);
-    if (!/^https:\/\/[^\s]+$/i.test(String(videoUrl || ''))) throw new ErrorFacebook('videoUrl debe ser una URL https publica del .mp4.', { status: 400, codigo: 'URL_INVALIDA' });
+    const porArchivo = Boolean(rutaVideo) && c.modo !== 'videos' && subirArchivoActivo();
+    if (!porArchivo && !/^https:\/\/[^\s]+$/i.test(String(videoUrl || ''))) throw new ErrorFacebook('videoUrl debe ser una URL https publica del .mp4.', { status: 400, codigo: 'URL_INVALIDA' });
     const t0 = reloj();
     const descripcion = prepararCaption(caption, 5000);
     let videoId = null;
@@ -262,9 +306,10 @@ export function crearClienteFacebook(deps = {}) {
     const inicio = await graph('/' + c.pageId + '/video_reels', { metodo: 'POST', c, params: { upload_phase: 'start' } });
     videoId = String(inicio.video_id || '');
     if (!videoId) throw new ErrorFacebook('Facebook no devolvio el video_id del Reel.', { status: 502, codigo: 'SIN_VIDEO_ID', transitorio: true });
-    // Paso 2: Facebook descarga el mp4
+    // Paso 2: Facebook descarga el mp4 por URL, o se sube el archivo local en binario (FB_SUBIR_ARCHIVO=on)
     if (onProgreso) onProgreso({ fase: 'subiendo' });
-    await subirDesdeUrl(inicio.upload_url, videoUrl, c);
+    if (porArchivo) await subirDesdeArchivo(inicio.upload_url, rutaVideo, c);
+    else await subirDesdeUrl(inicio.upload_url, videoUrl, c);
     // Paso 3: publicar (desde aqui el Reel ya esta enviado)
     if (onProgreso) onProgreso({ fase: 'publicando' });
     await graph('/' + c.pageId + '/video_reels', { metodo: 'POST', c, params: { upload_phase: 'finish', video_id: videoId, video_state: 'PUBLISHED', description: descripcion } });
@@ -301,18 +346,12 @@ export function crearClienteFacebook(deps = {}) {
       if (permalink && permalink.startsWith('/')) permalink = 'https://www.facebook.com' + permalink;
       return { estado: 'encontrado', videoId: String(r.id), videoStatus: String((r.status && r.status.video_status) || '').toLowerCase() || null, permalink, creadoEn: r.created_time || null };
     } catch (error) {
-        const msg = String(error?.message || '');
-        if (/unsupported get request/i.test(msg)) {
-          return { estado: 'inconcluso', videoId: id, motivo: msg.slice(0, 200), codigo: error?.codigo || 'UNSUPPORTED_GET', sinLecturaGraph: true };
-        }
-        if (typeof esObjetoInexistente === 'function' && esObjetoInexistente(error)) {
-          return { estado: 'no_encontrado', videoId: id, motivo: msg.slice(0, 200), codigo: error?.codigo };
-        }
-        return { estado: 'inconcluso', motivo: (msg || 'error').slice(0, 200), codigo: error?.codigo || 'ERROR' };
-      }
+      if (esObjetoInexistente(error)) return { estado: 'no_encontrado', videoId: id, motivo: String(error.message).slice(0, 200), codigo: error.codigo };
+      return { estado: 'inconcluso', motivo: String(error.message || 'error').slice(0, 200), codigo: error.codigo || 'ERROR' };
+    }
   }
 
-  return { verifyFacebookConnection, publishFacebookReel, verificarReenvio, verificarPublicacion, videosRecientes, facebookConfigurado, graph };
+  return { verifyFacebookConnection, publishFacebookReel, subirArchivoActivo, verificarReenvio, verificarPublicacion, videosRecientes, facebookConfigurado, graph };
 }
 
 const cliente = crearClienteFacebook();
